@@ -1,0 +1,6 @@
+{
+  "name": "MEDIKA RM",
+  "description": "Aplikasi Instalasi Rekam Medis Rumah Sakit untuk Assembling (KLPCM), Sensus Harian Rawat Inap (SHRI), Grafik Barber-Johnson, dan Pelaporan Statistik.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
