@@ -108,10 +108,10 @@ export default function StatisticsView({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-[#171928] text-balance">
+          <h1 className="font-heading text-2xl sm:text-[28px] font-bold tracking-tight text-[#0F4ABE] text-balance">
             Statistik RS &amp; Grafik Barber-Johnson
           </h1>
-          <p className="mt-1 text-sm text-[#6E738E]">
+          <p className="mt-1 text-sm text-[#5C647D]">
             Evaluasi efisiensi pengelolaan tempat tidur standar Depkes RI, 10 besar penyakit ICD-10, dan mutu kelengkapan per DPJP.
           </p>
         </div>
@@ -120,7 +120,7 @@ export default function StatisticsView({
           aria-label="Pilih fokus bangsal pada Grafik Barber-Johnson"
           value={selectedWardId}
           onChange={(e) => setSelectedWardId(e.target.value)}
-          className="no-print rounded-full border border-[#E6E8F2] bg-[#F8F9FD] px-4 py-2.5 text-xs font-semibold text-[#2E324B] focus:border-[#5B50F0] focus:bg-white focus:outline-none"
+          className="no-print neu-pill-3d rounded-full px-4 py-2.5 text-xs font-semibold text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
         >
           <option value="all">Semua Bangsal (Keseluruhan RS)</option>
           {wards.map((w) => (
@@ -131,21 +131,21 @@ export default function StatisticsView({
         </select>
       </div>
 
-      {/* Main Barber-Johnson Workbench (Dark Midnight Card matching reference aesthetic) */}
-      <section className="rounded-[28px] bg-[#181B2C] p-5 sm:p-6 text-white">
+      {/* Main Barber-Johnson Workbench */}
+      <section className="card-blue-3d rounded-[28px] p-5 sm:p-6 text-white">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
           {/* SVG Coordinate Chart */}
-          <div className="lg:col-span-8 rounded-[22px] bg-[#20243A] p-4 sm:p-5">
+          <div className="lg:col-span-8 rounded-[22px] border border-white/25 bg-white/12 p-4 sm:p-5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.28)]">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div>
-                <h2 className="text-sm font-bold text-white">
+                <h2 className="font-heading text-sm font-bold text-white">
                   Grafik Barber-Johnson (TOI vs AvLOS)
                 </h2>
-                <p className="text-[11px] text-[#9BA0BC]">
-                  Area arsiran ungu menandakan Daerah Efisiensi Ideal Depkes RI (BOR 60–85%, AvLOS 6–9 hr, TOI 1–3 hr)
+                <p className="text-[11px] text-white/80">
+                  Area arsiran menandakan Daerah Efisiensi Ideal Depkes RI (BOR 60–85%, AvLOS 6–9 hr, TOI 1–3 hr)
                 </p>
               </div>
-              <span className="font-mono text-xs font-semibold text-[#A8A1FF] tabular-nums">
+              <span className="font-mono text-xs font-semibold text-[#FACC15] tabular-nums">
                 Titik Aktif: TOI {activeIndicators.toi} · AvLOS {activeIndicators.avlos}
               </span>
             </div>
@@ -236,16 +236,16 @@ export default function StatisticsView({
               {/* Ideal Efficiency Region Polygon */}
               <polygon
                 points={idealPolygonPoints}
-                fill="#5B50F0"
-                fillOpacity="0.28"
-                stroke="#8E86FF"
+                fill="#0F4ABE"
+                fillOpacity="0.34"
+                stroke="#FACC15"
                 strokeWidth="2"
               />
               <text
                 x={mapX(2.15)}
                 y={mapY(7.4)}
                 textAnchor="middle"
-                fill="#E0DEFF"
+                fill="#FDE047"
                 fontSize="10"
                 fontWeight="600"
               >
@@ -267,8 +267,8 @@ export default function StatisticsView({
                       cx={cx}
                       cy={cy}
                       r={isActive ? 7 : 4.5}
-                      fill={isActive ? '#FFFFFF' : '#9E97FF'}
-                      stroke="#5B50F0"
+                      fill={isActive ? '#FACC15' : '#60A5FA'}
+                      stroke="#051B60"
                       strokeWidth={isActive ? 3 : 1.5}
                     />
                   </g>
@@ -280,15 +280,15 @@ export default function StatisticsView({
                 cx={mapX(activeIndicators.toi)}
                 cy={mapY(activeIndicators.avlos)}
                 r={12}
-                fill="#5B50F0"
-                fillOpacity="0.35"
+                fill="#FACC15"
+                fillOpacity="0.28"
               />
               <circle
                 cx={mapX(activeIndicators.toi)}
                 cy={mapY(activeIndicators.avlos)}
                 r={6}
-                fill="#FFFFFF"
-                stroke="#5B50F0"
+                fill="#FACC15"
+                stroke="#051B60"
                 strokeWidth="3"
               />
 
@@ -317,71 +317,71 @@ export default function StatisticsView({
             </svg>
           </div>
 
-          {/* Right Indigo Interpretation Card */}
-          <div className="lg:col-span-4 rounded-[22px] bg-gradient-to-br from-[#645CD9] to-[#4D45B5] p-5 flex flex-col justify-between h-full">
+          {/* Right Physical 3D White Interpretation Card */}
+          <div className="neu-card lg:col-span-4 rounded-[22px] p-5 text-[#0A1638] flex flex-col justify-between h-full">
             <div>
-              <div className="flex items-center gap-2 text-xs font-semibold text-white/80">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#0F4ABE]">
                 <Info className="h-4 w-4" aria-hidden="true" />
                 <span>Interpretasi Efisiensi</span>
               </div>
-              <h3 className="mt-2 text-xl font-bold text-white">
+              <h3 className="font-heading mt-2 text-xl font-bold text-[#0A1638]">
                 {selectedWardId === 'all'
                   ? 'Keseluruhan Rumah Sakit'
                   : wards.find((w) => w.id === selectedWardId)?.nama ?? 'Bangsal'}
               </h3>
-              <p className="mt-1.5 text-xs text-white/85 leading-relaxed">
+              <p className="mt-1.5 text-xs text-[#5C647D] leading-relaxed">
                 {evaluation.summaryText}
               </p>
 
               <div className="mt-5 grid grid-cols-2 gap-2.5 tabular-nums">
-                <div className="rounded-2xl bg-white/15 p-3">
-                  <p className="text-[11px] text-white/75">BOR</p>
-                  <p className="text-lg font-bold text-white">
+                <div className="neu-subcard-3d rounded-2xl p-3">
+                  <p className="text-[11px] text-[#5C647D]">BOR</p>
+                  <p className="text-lg font-bold text-[#0A1638]">
                     {activeIndicators.bor}%
                   </p>
-                  <p className="text-[10px] text-white/80">
+                  <p className="text-[10px] text-[#5C647D]">
                     {evaluation.borIdeal ? 'Ideal' : 'Di luar 60–85%'}
                   </p>
                 </div>
-                <div className="rounded-2xl bg-white/15 p-3">
-                  <p className="text-[11px] text-white/75">AvLOS</p>
-                  <p className="text-lg font-bold text-white">
+                <div className="neu-subcard-3d rounded-2xl p-3">
+                  <p className="text-[11px] text-[#5C647D]">AvLOS</p>
+                  <p className="text-lg font-bold text-[#0A1638]">
                     {activeIndicators.avlos} hr
                   </p>
-                  <p className="text-[10px] text-white/80">
+                  <p className="text-[10px] text-[#5C647D]">
                     {evaluation.avlosIdeal ? 'Ideal' : 'Di luar 6–9 hr'}
                   </p>
                 </div>
-                <div className="rounded-2xl bg-white/15 p-3">
-                  <p className="text-[11px] text-white/75">TOI</p>
-                  <p className="text-lg font-bold text-white">
+                <div className="neu-subcard-3d rounded-2xl p-3">
+                  <p className="text-[11px] text-[#5C647D]">TOI</p>
+                  <p className="text-lg font-bold text-[#0A1638]">
                     {activeIndicators.toi} hr
                   </p>
-                  <p className="text-[10px] text-white/80">
+                  <p className="text-[10px] text-[#5C647D]">
                     {evaluation.toiIdeal ? 'Ideal' : 'Di luar 1–3 hr'}
                   </p>
                 </div>
-                <div className="rounded-2xl bg-white/15 p-3">
-                  <p className="text-[11px] text-white/75">BTO / Thn</p>
-                  <p className="text-lg font-bold text-white">
+                <div className="neu-subcard-3d rounded-2xl p-3">
+                  <p className="text-[11px] text-[#5C647D]">BTO / Thn</p>
+                  <p className="text-lg font-bold text-[#0A1638]">
                     {activeIndicators.btoAnnual}×
                   </p>
-                  <p className="text-[10px] text-white/80">
+                  <p className="text-[10px] text-[#5C647D]">
                     {evaluation.btoIdeal ? 'Ideal' : 'Target 40–50×'}
                   </p>
                 </div>
               </div>
             </div>
 
-            <div className="mt-5 pt-4 border-t border-white/15 flex items-center justify-between text-xs">
-              <span className="text-white/80">
-                RS Total BOR: <strong className="font-mono">{overallIndicators.bor}%</strong>
+            <div className="mt-5 pt-4 border-t border-[#E4E7EE] flex items-center justify-between text-xs">
+              <span className="text-[#5C647D]">
+                RS Total BOR: <strong className="font-mono text-[#0F4ABE]">{overallIndicators.bor}%</strong>
               </span>
               {selectedWardId !== 'all' && (
                 <button
                   type="button"
                   onClick={() => setSelectedWardId('all')}
-                  className="rounded-full bg-white px-3 py-1 text-[11px] font-bold text-[#181B2C]"
+                  className="btn-blue-3d rounded-full px-3 py-1 text-[11px] font-bold text-white cursor-pointer"
                 >
                   Lihat Semua RS
                 </button>
@@ -394,12 +394,12 @@ export default function StatisticsView({
       {/* Bottom 2-Column Analytics: Top 10 ICD-10 Diagnoses & DPJP Completeness */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Top 10 Diagnoses ICD-10 */}
-        <section className="lg:col-span-7 rounded-[26px] border border-[#ECEEF6] bg-white p-5 sm:p-6">
-          <div className="pb-4 border-b border-[#F0F1F7]">
-            <h2 className="text-base font-bold text-[#171928]">
+        <section className="neu-card lg:col-span-7 rounded-[26px] p-5 sm:p-6">
+          <div className="pb-4 border-b border-[#E4E7EE]">
+            <h2 className="font-heading text-base font-bold text-[#0A1638]">
               10 Besar Penyakit Rawat Inap (ICD-10)
             </h2>
-            <p className="text-xs text-[#6E738E]">
+            <p className="text-xs text-[#5C647D]">
               Teragregasi otomatis dari berkas assembling yang masuk pada periode berjalan.
             </p>
           </div>
@@ -411,22 +411,22 @@ export default function StatisticsView({
                 <div key={item.kode} className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-mono text-[11px] font-semibold text-[#5B50F0] w-5 tabular-nums">
+                      <span className="font-mono text-[11px] font-semibold text-[#0F4ABE] w-5 tabular-nums">
                         {String(idx + 1).padStart(2, '0')}
                       </span>
-                      <span className="font-mono font-bold text-[#171928] shrink-0">
+                      <span className="font-mono font-bold text-[#0A1638] shrink-0">
                         {item.kode}
                       </span>
-                      <span className="text-[#4B506B] truncate">{item.nama}</span>
+                      <span className="text-[#4A5472] truncate">{item.nama}</span>
                     </div>
-                    <span className="font-mono font-semibold text-[#171928] tabular-nums shrink-0">
+                    <span className="font-mono font-semibold text-[#0A1638] tabular-nums shrink-0">
                       {item.count} kasus ({item.percentage}%)
                     </span>
                   </div>
-                  <div className="h-2.5 w-full rounded-full bg-[#F1F2FA] overflow-hidden">
+                  <div className="neu-inset-3d h-2.5 w-full rounded-full overflow-hidden">
                     <div
                       style={{ width: `${widthPct}%` }}
-                      className="h-full rounded-full bg-gradient-to-r from-[#5B50F0] to-[#8780FF]"
+                      className="h-full rounded-full bg-[#0F4ABE]"
                     />
                   </div>
                 </div>
@@ -436,17 +436,17 @@ export default function StatisticsView({
         </section>
 
         {/* DPJP Completeness Breakdown */}
-        <section className="lg:col-span-5 rounded-[26px] border border-[#ECEEF6] bg-white p-5 sm:p-6">
-          <div className="flex items-center justify-between gap-2 pb-4 border-b border-[#F0F1F7]">
+        <section className="neu-card lg:col-span-5 rounded-[26px] p-5 sm:p-6">
+          <div className="flex items-center justify-between gap-2 pb-4 border-b border-[#E4E7EE]">
             <div>
-              <h2 className="text-base font-bold text-[#171928]">
+              <h2 className="font-heading text-base font-bold text-[#0A1638]">
                 Kelengkapan Berkas per DPJP
               </h2>
-              <p className="text-xs text-[#6E738E]">
+              <p className="text-xs text-[#5C647D]">
                 Evaluasi ketepatan pengisian catatan medis dokter penanggung jawab.
               </p>
             </div>
-            <Award className="h-5 w-5 text-[#5B50F0]" aria-hidden="true" />
+            <Award className="h-5 w-5 text-[#0F4ABE]" aria-hidden="true" />
           </div>
 
           <div className="mt-4 space-y-3">
@@ -455,7 +455,7 @@ export default function StatisticsView({
               return (
                 <div
                   key={doc.dpjpId}
-                  className="flex items-center justify-between gap-3 rounded-2xl border border-[#F0F1F8] bg-[#FAFBFD] p-3.5"
+                  className="neu-subcard-3d flex items-center justify-between gap-3 rounded-2xl p-3.5"
                 >
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="relative h-10 w-10 overflow-hidden rounded-full bg-[#ECEEF6] shrink-0">

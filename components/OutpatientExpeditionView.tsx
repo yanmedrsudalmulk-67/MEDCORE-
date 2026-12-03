@@ -127,16 +127,16 @@ function ScrollTimePickerPopover({
       role="dialog"
       aria-label="Pilih Jam Penyediaan RM"
       style={{ top, left }}
-      className="no-print fixed z-50 w-[208px] rounded-xl border border-[#DCE0EE] bg-white p-2.5 shadow-2xl shadow-[#181B2C]/20"
+      className="no-print fixed z-50 w-[208px] rounded-xl border border-[#D4DFF5] bg-white p-2.5 shadow-2xl shadow-[#041B62]/20"
     >
-      <div className="flex items-center justify-between border-b border-[#ECEEF6] pb-2 mb-2">
-        <span className="font-mono text-sm font-bold text-[#171928] tabular-nums">
+      <div className="flex items-center justify-between border-b border-[#E8EEFA] pb-2 mb-2">
+        <span className="font-mono text-sm font-bold text-[#05184F] tabular-nums">
           {value || `${selectedHour}:${selectedMinute}`}
         </span>
         <button
           type="button"
           onClick={() => onChange(getCurrentTimeHHMM())}
-          className="rounded-full bg-[#EEF2FF] px-2.5 py-0.5 text-[10px] font-semibold text-[#5B50F0] hover:bg-[#E0E7FF] cursor-pointer"
+          className="rounded-full bg-[#E8EEFF] px-2.5 py-0.5 text-[10px] font-semibold text-[#0F4ABE] hover:bg-[#DCE7FF] cursor-pointer"
         >
           Sekarang
         </button>
@@ -145,13 +145,13 @@ function ScrollTimePickerPopover({
       <div className="grid grid-cols-2 gap-2">
         {/* Kolom Scroll JAM (00-23) */}
         <div>
-          <p className="mb-1 text-center text-[10px] font-bold uppercase tracking-wider text-[#6E738E]">
+          <p className="mb-1 text-center text-[10px] font-bold uppercase tracking-wider text-[#52628D]">
             Jam
           </p>
           <div
             ref={hourListRef}
             aria-label="Daftar pilihan jam"
-            className="h-[168px] overflow-y-auto rounded-lg border border-[#ECEEF6] bg-[#FAFBFD] p-1 space-y-0.5 snap-y"
+            className="h-[168px] overflow-y-auto rounded-lg border border-[#E8EEFA] bg-[#F7F9FE] p-1 space-y-0.5 snap-y"
           >
             {HOURS.map((h) => {
               const isSelected = value !== '' && h === selectedHour;
@@ -163,8 +163,8 @@ function ScrollTimePickerPopover({
                   onClick={() => onChange(`${h}:${selectedMinute}`)}
                   className={`block w-full snap-center rounded-md py-1 text-center font-mono text-xs tabular-nums cursor-pointer ${
                     isSelected
-                      ? 'bg-[#5B50F0] font-bold text-white'
-                      : 'text-[#171928] hover:bg-[#EEF2FF]'
+                      ? 'bg-[#0F4ABE] font-bold text-white'
+                      : 'text-[#0A1638] hover:bg-[#EAF0FF]'
                   }`}
                 >
                   {h}
@@ -176,13 +176,13 @@ function ScrollTimePickerPopover({
 
         {/* Kolom Scroll MENIT (00-59) */}
         <div>
-          <p className="mb-1 text-center text-[10px] font-bold uppercase tracking-wider text-[#6E738E]">
+          <p className="mb-1 text-center text-[10px] font-bold uppercase tracking-wider text-[#52628D]">
             Menit
           </p>
           <div
             ref={minuteListRef}
             aria-label="Daftar pilihan menit"
-            className="h-[168px] overflow-y-auto rounded-lg border border-[#ECEEF6] bg-[#FAFBFD] p-1 space-y-0.5 snap-y"
+            className="h-[168px] overflow-y-auto rounded-lg border border-[#E8EEFA] bg-[#F7F9FE] p-1 space-y-0.5 snap-y"
           >
             {MINUTES.map((m) => {
               const isSelected = value !== '' && m === selectedMinute;
@@ -194,8 +194,8 @@ function ScrollTimePickerPopover({
                   onClick={() => onChange(`${selectedHour}:${m}`)}
                   className={`block w-full snap-center rounded-md py-1 text-center font-mono text-xs tabular-nums cursor-pointer ${
                     isSelected
-                      ? 'bg-[#5B50F0] font-bold text-white'
-                      : 'text-[#171928] hover:bg-[#EEF2FF]'
+                      ? 'bg-[#0F4ABE] font-bold text-white'
+                      : 'text-[#0A1638] hover:bg-[#EAF0FF]'
                   }`}
                 >
                   {m}
@@ -206,21 +206,21 @@ function ScrollTimePickerPopover({
         </div>
       </div>
 
-      <div className="mt-2 flex items-center justify-between border-t border-[#ECEEF6] pt-2">
+      <div className="mt-2 flex items-center justify-between border-t border-[#E8EEFA] pt-2">
         <button
           type="button"
           onClick={() => {
             onChange('');
             onClose();
           }}
-          className="text-[11px] font-semibold text-[#6E738E] hover:text-red-600 cursor-pointer"
+          className="text-[11px] font-semibold text-[#52628D] hover:text-red-600 cursor-pointer"
         >
           Kosongkan
         </button>
         <button
           type="button"
           onClick={onClose}
-          className="rounded-full bg-[#181B2C] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#2C314D] cursor-pointer"
+          className="btn-blue-3d rounded-full px-3 py-1 text-[11px] font-semibold text-white cursor-pointer"
         >
           Selesai
         </button>
@@ -357,13 +357,13 @@ export default function OutpatientExpeditionView({
   return (
     <div className="space-y-4">
       {/* Control Toolbar & Filters */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-[#ECEEF6] bg-[#FAFBFD] px-4 py-3">
+      <div className="neu-card no-print flex flex-wrap items-center justify-between gap-3 rounded-[22px] px-4 py-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="flex items-center gap-2">
-            <Calendar className="h-4 w-4 text-[#5B50F0]" aria-hidden="true" />
+            <Calendar className="h-4 w-4 text-[#0F4ABE]" aria-hidden="true" />
             <label
               htmlFor="ekspedisi-date-picker"
-              className="text-xs font-semibold text-[#171928]"
+              className="text-xs font-semibold text-[#0A1638]"
             >
               Tanggal:
             </label>
@@ -372,7 +372,7 @@ export default function OutpatientExpeditionView({
               type="date"
               value={selectedDate}
               onChange={(e) => setSelectedDate(e.target.value)}
-              className="rounded-full border border-[#DCE0EE] bg-white px-3 py-1.5 text-xs font-semibold text-[#171928] tabular-nums focus:border-[#5B50F0] focus:outline-none"
+              className="neu-inset-3d rounded-full px-3 py-1.5 text-xs font-semibold text-[#0A1638] tabular-nums focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
             />
           </div>
 
@@ -380,7 +380,7 @@ export default function OutpatientExpeditionView({
             aria-label="Filter Nama Poli"
             value={filterPoli}
             onChange={(e) => setFilterPoli(e.target.value)}
-            className="rounded-full border border-[#DCE0EE] bg-white px-3 py-1.5 text-xs font-semibold text-[#171928] focus:border-[#5B50F0] focus:outline-none"
+            className="neu-pill-3d rounded-full px-3 py-1.5 text-xs font-semibold text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
           >
             <option value="all">Semua Poli</option>
             {OUTPATIENT_POLI_OPTIONS.map((poli) => (
@@ -394,7 +394,7 @@ export default function OutpatientExpeditionView({
             aria-label="Filter Jaminan"
             value={filterJaminan}
             onChange={(e) => setFilterJaminan(e.target.value)}
-            className="rounded-full border border-[#DCE0EE] bg-white px-3 py-1.5 text-xs font-semibold text-[#171928] focus:border-[#5B50F0] focus:outline-none"
+            className="neu-pill-3d rounded-full px-3 py-1.5 text-xs font-semibold text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
           >
             <option value="all">Semua Jaminan</option>
             {OUTPATIENT_JAMINAN_OPTIONS.map((jam) => (
@@ -408,7 +408,7 @@ export default function OutpatientExpeditionView({
             aria-label="Filter Status Pengembalian"
             value={filterReturn}
             onChange={(e) => setFilterReturn(e.target.value)}
-            className="rounded-full border border-[#DCE0EE] bg-white px-3 py-1.5 text-xs font-semibold text-[#171928] focus:border-[#5B50F0] focus:outline-none"
+            className="neu-pill-3d rounded-full px-3 py-1.5 text-xs font-semibold text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
           >
             <option value="all">Semua Pengembalian</option>
             <option value="kembali">Sudah Kembali (✓)</option>
@@ -417,7 +417,7 @@ export default function OutpatientExpeditionView({
 
           <div className="relative">
             <Search
-              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#6E738E]"
+              className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#5C647D]"
               aria-hidden="true"
             />
             <input
@@ -426,7 +426,7 @@ export default function OutpatientExpeditionView({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari No. RM / Nama..."
               aria-label="Cari No RM atau Nama Pasien"
-              className="w-[180px] rounded-full border border-[#DCE0EE] bg-white py-1.5 pl-8 pr-3 text-xs text-[#171928] placeholder:text-[#8E93AD] focus:border-[#5B50F0] focus:outline-none"
+              className="neu-inset-3d w-[180px] rounded-full py-1.5 pl-8 pr-3 text-xs text-[#0A1638] placeholder:text-[#6B7280] focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
             />
           </div>
         </div>
@@ -435,10 +435,10 @@ export default function OutpatientExpeditionView({
           <button
             type="button"
             onClick={() => onExportExpeditionCsv(visibleRows, selectedDate)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE0EE] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#171928] hover:border-[#5B50F0] transition-colors"
+            className="neu-pill-3d inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-[#0A1638] hover:text-[#0F4ABE] cursor-pointer"
           >
             <Download
-              className="h-3.5 w-3.5 text-[#5B50F0]"
+              className="h-3.5 w-3.5 text-[#0F4ABE]"
               aria-hidden="true"
             />
             <span>CSV</span>
@@ -447,10 +447,10 @@ export default function OutpatientExpeditionView({
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE0EE] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#171928] hover:border-[#5B50F0] transition-colors"
+            className="neu-pill-3d inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold text-[#0A1638] hover:text-[#0F4ABE] cursor-pointer"
           >
             <Printer
-              className="h-3.5 w-3.5 text-[#5B50F0]"
+              className="h-3.5 w-3.5 text-[#0F4ABE]"
               aria-hidden="true"
             />
             <span>Cetak</span>
@@ -458,50 +458,50 @@ export default function OutpatientExpeditionView({
         </div>
       </div>
 
-      {/* Compact Daily Summary Strip */}
-      <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="rounded-2xl border border-[#ECEEF6] bg-[#FAFBFD] px-4 py-3">
-          <p className="text-[11px] font-semibold text-[#6E738E]">
+      {/* Compact Daily Physical 3D Summary Strip */}
+      <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+        <div className="neu-card rounded-2xl px-4 py-3.5 transition-transform duration-200 hover:-translate-y-0.5">
+          <p className="text-[11px] font-semibold text-[#5C647D]">
             Total Berkas Ekspedisi
           </p>
-          <p className="mt-1 text-xl font-bold text-[#171928] tabular-nums">
+          <p className="mt-1 text-xl font-bold text-[#0A1638] tabular-nums">
             {stats.total}{' '}
-            <span className="text-xs font-medium text-[#6E738E]">berkas</span>
+            <span className="text-xs font-medium text-[#5C647D]">berkas</span>
           </p>
         </div>
-        <div className="rounded-2xl border border-[#ECEEF6] bg-[#FAFBFD] px-4 py-3">
-          <p className="text-[11px] font-semibold text-[#6E738E]">
+        <div className="neu-card rounded-2xl px-4 py-3.5 transition-transform duration-200 hover:-translate-y-0.5">
+          <p className="text-[11px] font-semibold text-[#5C647D]">
             Sudah Kembali (✓)
           </p>
-          <p className="mt-1 text-xl font-bold text-[#16A34A] tabular-nums">
+          <p className="mt-1 text-xl font-bold text-[#15803D] tabular-nums">
             {stats.returned}{' '}
-            <span className="text-xs font-medium text-[#6E738E]">
+            <span className="text-xs font-medium text-[#5C647D]">
               ({stats.returnRate}%)
             </span>
           </p>
         </div>
-        <div className="rounded-2xl border border-[#ECEEF6] bg-[#FAFBFD] px-4 py-3">
-          <p className="text-[11px] font-semibold text-[#6E738E]">
+        <div className="neu-card rounded-2xl px-4 py-3.5 transition-transform duration-200 hover:-translate-y-0.5">
+          <p className="text-[11px] font-semibold text-[#5C647D]">
             Belum Kembali
           </p>
-          <p className="mt-1 text-xl font-bold text-[#D97706] tabular-nums">
+          <p className="mt-1 text-xl font-bold text-[#B45309] tabular-nums">
             {stats.pending}{' '}
-            <span className="text-xs font-medium text-[#6E738E]">berkas</span>
+            <span className="text-xs font-medium text-[#5C647D]">berkas</span>
           </p>
         </div>
-        <div className="rounded-2xl border border-[#ECEEF6] bg-[#FAFBFD] px-4 py-3">
-          <p className="text-[11px] font-semibold text-[#6E738E]">
+        <div className="card-blue-3d rounded-2xl px-4 py-3.5 text-white transition-transform duration-200 hover:-translate-y-0.5">
+          <p className="text-[11px] font-semibold text-white/85">
             Keterangan Dirawat
           </p>
-          <p className="mt-1 text-xl font-bold text-[#5B50F0] tabular-nums">
+          <p className="mt-1 text-xl font-bold text-white tabular-nums">
             {stats.dirawat}{' '}
-            <span className="text-xs font-medium text-[#6E738E]">pasien</span>
+            <span className="text-xs font-medium text-white/80">pasien</span>
           </p>
         </div>
       </div>
 
       {/* UNIFIED EXCEL / LOGBOOK SHEET: TABEL EKSPEDISI RAWAT JALAN */}
-      <div className="overflow-x-auto rounded-lg border-2 border-black bg-white p-3.5 shadow-sm">
+      <div className="no-scrollbar overflow-x-auto rounded-[20px] border-2 border-black bg-white p-3.5 shadow-[0_20px_38px_-12px_rgba(130,142,162,0.42)]">
         <div className="min-w-[1060px] bg-white text-black">
           {/* Header Banner */}
           <div className="text-center pb-2">
@@ -515,7 +515,7 @@ export default function OutpatientExpeditionView({
                 onClick={handleAddNewRow}
                 title="Tambah baris ekspedisi baru"
                 aria-label="Tambah baris ekspedisi rawat jalan"
-                className="no-print inline-flex h-6 w-6 items-center justify-center rounded border border-black/35 bg-white text-black hover:bg-[#181B2C] hover:border-[#181B2C] hover:text-white transition-colors"
+                className="no-print inline-flex h-6 w-6 items-center justify-center rounded border border-black/35 bg-white text-black hover:bg-[#0F4ABE] hover:border-[#0F4ABE] hover:text-white transition-colors"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
@@ -972,7 +972,7 @@ export default function OutpatientExpeditionView({
           >
             <h2
               id="confirm-delete-expedition-title"
-              className="text-sm font-bold text-[#171928]"
+              className="font-heading text-sm font-bold text-[#171928]"
             >
               Konfirmasi Hapus Baris
             </h2>

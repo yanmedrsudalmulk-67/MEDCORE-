@@ -1,0 +1,1400 @@
+{
+  "records": [
+    {
+      "id": "rec-1003",
+      "noRM": "RM-482910",
+      "namaPasien": "Tn. Ahmad Subagyo",
+      "usia": 58,
+      "jenisKelamin": "L",
+      "ruangId": "ranap-aisyah-dewasa",
+      "dpjpId": "doc-hijrah",
+      "tglMasuk": "2026-11-24",
+      "tglPulang": "2026-11-29",
+      "tglKembaliRM": "2026-12-01",
+      "diagnosaKode": "I21.9",
+      "diagnosaNama": "Infark Miokard Akut (NSTEMI)",
+      "checklist": [
+        {
+          "id": "resume_medis",
+          "label": "Resume Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asesmen_awal",
+          "label": "Asesmen Awal Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "cppt_ttd",
+          "label": "CPPT & TTD DPJP",
+          "category": "Medis",
+          "completed": false,
+          "required": true
+        },
+        {
+          "id": "informed_consent",
+          "label": "Informed Consent",
+          "category": "Administrasi",
+          "completed": false,
+          "required": true
+        },
+        {
+          "id": "ringkasan_masuk",
+          "label": "Ringkasan Masuk Keluar",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asuhan_keperawatan",
+          "label": "Catatan Keperawatan",
+          "category": "Keperawatan",
+          "completed": true,
+          "required": true
+        }
+      ],
+      "status": "belum_lengkap",
+      "petugasAssembling": "Siti Hindun, A.Md.Kes",
+      "catatanTambahan": [
+        {
+          "id": "note-1",
+          "text": "TTD DPJP pada lembar CPPT hari ke-4 dan persetujuan tindakan belum terisi.",
+          "author": "Siti Hindun, A.Md.Kes",
+          "createdAt": "2026-12-01 10:15"
+        }
+      ],
+      "updatedAt": "2026-12-01T10:15:00Z"
+    },
+    {
+      "id": "rec-1001",
+      "noRM": "RM-482894",
+      "namaPasien": "Ny. Sri Wahyuni",
+      "usia": 42,
+      "jenisKelamin": "P",
+      "ruangId": "ranap-fatimah",
+      "dpjpId": "doc-ferry",
+      "tglMasuk": "2026-11-26",
+      "tglPulang": "2026-11-30",
+      "tglKembaliRM": "2026-12-01",
+      "diagnosaKode": "K35.8",
+      "diagnosaNama": "Apendisitis Akut Pasca Operasi",
+      "checklist": [
+        {
+          "id": "resume_medis",
+          "label": "Resume Medis",
+          "category": "Medis",
+          "completed": false,
+          "required": true
+        },
+        {
+          "id": "asesmen_awal",
+          "label": "Asesmen Awal Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "cppt_ttd",
+          "label": "CPPT & TTD DPJP",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "informed_consent",
+          "label": "Informed Consent",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "ringkasan_masuk",
+          "label": "Ringkasan Masuk Keluar",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asuhan_keperawatan",
+          "label": "Catatan Keperawatan",
+          "category": "Keperawatan",
+          "completed": true,
+          "required": true
+        }
+      ],
+      "status": "belum_lengkap",
+      "petugasAssembling": "Rina Kartika, A.Md.PK",
+      "catatanTambahan": [
+        {
+          "id": "note-2",
+          "text": "Resume medis pulang belum dilengkapi kode tindakan bedah.",
+          "author": "Rina Kartika, A.Md.PK",
+          "createdAt": "2026-12-01 14:20"
+        }
+      ],
+      "updatedAt": "2026-12-01T14:20:00Z"
+    },
+    {
+      "id": "rec-1002",
+      "noRM": "RM-482871",
+      "namaPasien": "An. Rafi Pratama",
+      "usia": 7,
+      "jenisKelamin": "L",
+      "ruangId": "ranap-usman",
+      "dpjpId": "doc-dhyniek",
+      "tglMasuk": "2026-11-25",
+      "tglPulang": "2026-11-28",
+      "tglKembaliRM": "2026-12-01",
+      "diagnosaKode": "A91",
+      "diagnosaNama": "Demam Berdarah Dengue (DBD)",
+      "checklist": [
+        {
+          "id": "resume_medis",
+          "label": "Resume Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asesmen_awal",
+          "label": "Asesmen Awal Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "cppt_ttd",
+          "label": "CPPT & TTD DPJP",
+          "category": "Medis",
+          "completed": false,
+          "required": true
+        },
+        {
+          "id": "informed_consent",
+          "label": "Informed Consent",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "ringkasan_masuk",
+          "label": "Ringkasan Masuk Keluar",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asuhan_keperawatan",
+          "label": "Catatan Keperawatan",
+          "category": "Keperawatan",
+          "completed": true,
+          "required": true
+        }
+      ],
+      "status": "ke_dpjp",
+      "petugasAssembling": "Siti Hindun, A.Md.Kes",
+      "catatanTambahan": [
+        {
+          "id": "note-3",
+          "text": "Berkas dikembalikan ke R. Mawar untuk paraf CPPT oleh dr. Sarah.",
+          "author": "Siti Hindun, A.Md.Kes",
+          "createdAt": "2026-12-01 15:45"
+        }
+      ],
+      "updatedAt": "2026-12-01T15:45:00Z"
+    },
+    {
+      "id": "rec-1004",
+      "noRM": "RM-482855",
+      "namaPasien": "Tn. Hendro Kusumo",
+      "usia": 64,
+      "jenisKelamin": "L",
+      "ruangId": "ranap-icu",
+      "dpjpId": "doc-haris",
+      "tglMasuk": "2026-11-20",
+      "tglPulang": "2026-11-27",
+      "tglKembaliRM": "2026-11-30",
+      "diagnosaKode": "I63.9",
+      "diagnosaNama": "Stroke Iskemik Akut",
+      "checklist": [
+        {
+          "id": "resume_medis",
+          "label": "Resume Medis",
+          "category": "Medis",
+          "completed": false,
+          "required": true
+        },
+        {
+          "id": "asesmen_awal",
+          "label": "Asesmen Awal Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "cppt_ttd",
+          "label": "CPPT & TTD DPJP",
+          "category": "Medis",
+          "completed": false,
+          "required": true
+        },
+        {
+          "id": "informed_consent",
+          "label": "Informed Consent",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "ringkasan_masuk",
+          "label": "Ringkasan Masuk Keluar",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asuhan_keperawatan",
+          "label": "Catatan Keperawatan",
+          "category": "Keperawatan",
+          "completed": true,
+          "required": true
+        }
+      ],
+      "status": "ke_dpjp",
+      "petugasAssembling": "Rina Kartika, A.Md.PK",
+      "catatanTambahan": [],
+      "updatedAt": "2026-11-30T11:00:00Z"
+    },
+    {
+      "id": "rec-1005",
+      "noRM": "RM-482830",
+      "namaPasien": "Ny. Dewi Anggraini",
+      "usia": 51,
+      "jenisKelamin": "P",
+      "ruangId": "ranap-khadijah-dewasa",
+      "dpjpId": "doc-hijrah",
+      "tglMasuk": "2026-11-22",
+      "tglPulang": "2026-11-26",
+      "tglKembaliRM": "2026-11-27",
+      "diagnosaKode": "E11.9",
+      "diagnosaNama": "Diabetes Melitus Tipe 2 Tanpa Komplikasi",
+      "checklist": [
+        {
+          "id": "resume_medis",
+          "label": "Resume Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asesmen_awal",
+          "label": "Asesmen Awal Medis",
+          "category": "Medis",
+          "completed": false,
+          "required": true
+        },
+        {
+          "id": "cppt_ttd",
+          "label": "CPPT & TTD DPJP",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "informed_consent",
+          "label": "Informed Consent",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "ringkasan_masuk",
+          "label": "Ringkasan Masuk Keluar",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asuhan_keperawatan",
+          "label": "Catatan Keperawatan",
+          "category": "Keperawatan",
+          "completed": true,
+          "required": true
+        }
+      ],
+      "status": "belum_lengkap",
+      "petugasAssembling": "Siti Hindun, A.Md.Kes",
+      "catatanTambahan": [],
+      "updatedAt": "2026-11-28T09:10:00Z"
+    },
+    {
+      "id": "rec-1006",
+      "noRM": "RM-482812",
+      "namaPasien": "Tn. Slamet Riyadi",
+      "usia": 49,
+      "jenisKelamin": "L",
+      "ruangId": "ranap-aisyah-dewasa",
+      "dpjpId": "doc-hijrah",
+      "tglMasuk": "2026-11-18",
+      "tglPulang": "2026-11-23",
+      "tglKembaliRM": "2026-11-24",
+      "diagnosaKode": "J18.9",
+      "diagnosaNama": "Pneumonia Komunitas",
+      "checklist": [
+        {
+          "id": "resume_medis",
+          "label": "Resume Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asesmen_awal",
+          "label": "Asesmen Awal Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "cppt_ttd",
+          "label": "CPPT & TTD DPJP",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "informed_consent",
+          "label": "Informed Consent",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "ringkasan_masuk",
+          "label": "Ringkasan Masuk Keluar",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asuhan_keperawatan",
+          "label": "Catatan Keperawatan",
+          "category": "Keperawatan",
+          "completed": true,
+          "required": true
+        }
+      ],
+      "status": "lengkap",
+      "petugasAssembling": "Siti Hindun, A.Md.Kes",
+      "catatanTambahan": [],
+      "updatedAt": "2026-11-24T13:30:00Z"
+    },
+    {
+      "id": "rec-1007",
+      "noRM": "RM-482798",
+      "namaPasien": "An. Nabila Putri",
+      "usia": 5,
+      "jenisKelamin": "P",
+      "ruangId": "ranap-usman",
+      "dpjpId": "doc-dhyniek",
+      "tglMasuk": "2026-11-19",
+      "tglPulang": "2026-11-23",
+      "tglKembaliRM": "2026-11-24",
+      "diagnosaKode": "A91",
+      "diagnosaNama": "Demam Berdarah Dengue (DBD)",
+      "checklist": [
+        {
+          "id": "resume_medis",
+          "label": "Resume Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asesmen_awal",
+          "label": "Asesmen Awal Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "cppt_ttd",
+          "label": "CPPT & TTD DPJP",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "informed_consent",
+          "label": "Informed Consent",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "ringkasan_masuk",
+          "label": "Ringkasan Masuk Keluar",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asuhan_keperawatan",
+          "label": "Catatan Keperawatan",
+          "category": "Keperawatan",
+          "completed": true,
+          "required": true
+        }
+      ],
+      "status": "lengkap",
+      "petugasAssembling": "Rina Kartika, A.Md.PK",
+      "catatanTambahan": [],
+      "updatedAt": "2026-11-24T16:10:00Z"
+    },
+    {
+      "id": "rec-1008",
+      "noRM": "RM-482780",
+      "namaPasien": "Ny. Endang Lestari",
+      "usia": 61,
+      "jenisKelamin": "P",
+      "ruangId": "ranap-fatimah",
+      "dpjpId": "doc-haris",
+      "tglMasuk": "2026-11-15",
+      "tglPulang": "2026-11-21",
+      "tglKembaliRM": "2026-11-22",
+      "diagnosaKode": "I10",
+      "diagnosaNama": "Hipertensi Esensial Urgensi",
+      "checklist": [
+        {
+          "id": "resume_medis",
+          "label": "Resume Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asesmen_awal",
+          "label": "Asesmen Awal Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "cppt_ttd",
+          "label": "CPPT & TTD DPJP",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "informed_consent",
+          "label": "Informed Consent",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "ringkasan_masuk",
+          "label": "Ringkasan Masuk Keluar",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asuhan_keperawatan",
+          "label": "Catatan Keperawatan",
+          "category": "Keperawatan",
+          "completed": true,
+          "required": true
+        }
+      ],
+      "status": "lengkap",
+      "petugasAssembling": "Dedi Pratama, S.Tr.RMIK",
+      "catatanTambahan": [],
+      "updatedAt": "2026-11-22T11:25:00Z"
+    },
+    {
+      "id": "rec-1009",
+      "noRM": "RM-482761",
+      "namaPasien": "Tn. Agus Setiawan",
+      "usia": 37,
+      "jenisKelamin": "L",
+      "ruangId": "ranap-khadijah-dewasa",
+      "dpjpId": "doc-ferry",
+      "tglMasuk": "2026-11-14",
+      "tglPulang": "2026-11-19",
+      "tglKembaliRM": "2026-11-20",
+      "diagnosaKode": "K35.8",
+      "diagnosaNama": "Apendisitis Akut Pasca Operasi",
+      "checklist": [
+        {
+          "id": "resume_medis",
+          "label": "Resume Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asesmen_awal",
+          "label": "Asesmen Awal Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "cppt_ttd",
+          "label": "CPPT & TTD DPJP",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "informed_consent",
+          "label": "Informed Consent",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "ringkasan_masuk",
+          "label": "Ringkasan Masuk Keluar",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asuhan_keperawatan",
+          "label": "Catatan Keperawatan",
+          "category": "Keperawatan",
+          "completed": true,
+          "required": true
+        }
+      ],
+      "status": "lengkap",
+      "petugasAssembling": "Siti Hindun, A.Md.Kes",
+      "catatanTambahan": [],
+      "updatedAt": "2026-11-20T09:50:00Z"
+    },
+    {
+      "id": "rec-1010",
+      "noRM": "RM-482745",
+      "namaPasien": "Ny. Kartini Susilo",
+      "usia": 55,
+      "jenisKelamin": "P",
+      "ruangId": "ranap-aisyah-dewasa",
+      "dpjpId": "doc-hijrah",
+      "tglMasuk": "2026-11-11",
+      "tglPulang": "2026-11-17",
+      "tglKembaliRM": "2026-11-18",
+      "diagnosaKode": "E11.9",
+      "diagnosaNama": "Diabetes Melitus Tipe 2 Tanpa Komplikasi",
+      "checklist": [
+        {
+          "id": "resume_medis",
+          "label": "Resume Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asesmen_awal",
+          "label": "Asesmen Awal Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "cppt_ttd",
+          "label": "CPPT & TTD DPJP",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "informed_consent",
+          "label": "Informed Consent",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "ringkasan_masuk",
+          "label": "Ringkasan Masuk Keluar",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asuhan_keperawatan",
+          "label": "Catatan Keperawatan",
+          "category": "Keperawatan",
+          "completed": true,
+          "required": true
+        }
+      ],
+      "status": "lengkap",
+      "petugasAssembling": "Rina Kartika, A.Md.PK",
+      "catatanTambahan": [],
+      "updatedAt": "2026-11-18T14:00:00Z"
+    },
+    {
+      "id": "rec-1011",
+      "noRM": "RM-482729",
+      "namaPasien": "By. Ny. Wulandari",
+      "usia": 1,
+      "jenisKelamin": "P",
+      "ruangId": "ranap-khadijah-bayi",
+      "dpjpId": "doc-dhyniek",
+      "tglMasuk": "2026-11-10",
+      "tglPulang": "2026-11-16",
+      "tglKembaliRM": "2026-11-17",
+      "diagnosaKode": "P59.9",
+      "diagnosaNama": "Ikterus Neonatorum Fisiologis",
+      "checklist": [
+        {
+          "id": "resume_medis",
+          "label": "Resume Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asesmen_awal",
+          "label": "Asesmen Awal Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "cppt_ttd",
+          "label": "CPPT & TTD DPJP",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "informed_consent",
+          "label": "Informed Consent",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "ringkasan_masuk",
+          "label": "Ringkasan Masuk Keluar",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asuhan_keperawatan",
+          "label": "Catatan Keperawatan",
+          "category": "Keperawatan",
+          "completed": true,
+          "required": true
+        }
+      ],
+      "status": "lengkap",
+      "petugasAssembling": "Siti Hindun, A.Md.Kes",
+      "catatanTambahan": [],
+      "updatedAt": "2026-11-17T10:40:00Z"
+    },
+    {
+      "id": "rec-1012",
+      "noRM": "RM-482710",
+      "namaPasien": "Tn. Bambang Haryanto",
+      "usia": 68,
+      "jenisKelamin": "L",
+      "ruangId": "ranap-icu",
+      "dpjpId": "doc-haris",
+      "tglMasuk": "2026-11-08",
+      "tglPulang": "2026-11-15",
+      "tglKembaliRM": "2026-11-16",
+      "diagnosaKode": "I21.9",
+      "diagnosaNama": "Infark Miokard Akut (NSTEMI)",
+      "checklist": [
+        {
+          "id": "resume_medis",
+          "label": "Resume Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asesmen_awal",
+          "label": "Asesmen Awal Medis",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "cppt_ttd",
+          "label": "CPPT & TTD DPJP",
+          "category": "Medis",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "informed_consent",
+          "label": "Informed Consent",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "ringkasan_masuk",
+          "label": "Ringkasan Masuk Keluar",
+          "category": "Administrasi",
+          "completed": true,
+          "required": true
+        },
+        {
+          "id": "asuhan_keperawatan",
+          "label": "Catatan Keperawatan",
+          "category": "Keperawatan",
+          "completed": true,
+          "required": true
+        }
+      ],
+      "status": "lengkap",
+      "petugasAssembling": "Dedi Pratama, S.Tr.RMIK",
+      "catatanTambahan": [],
+      "updatedAt": "2026-11-16T15:00:00Z"
+    }
+  ],
+  "census": [
+    {
+      "id": "shri-1",
+      "tanggal": "2026-12-01",
+      "ruangId": "ranap-aisyah-dewasa",
+      "pasienAwal": 18,
+      "pasienMasuk": 3,
+      "pasienPindahan": 1,
+      "pasienDipindahkan": 0,
+      "keluarHidup": 3,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 0,
+      "lamaDirawat": 19,
+      "petugasInput": "Dedi Pratama, S.Tr.RMIK"
+    },
+    {
+      "id": "shri-2a",
+      "tanggal": "2026-12-01",
+      "ruangId": "ranap-aisyah-anak",
+      "pasienAwal": 7,
+      "pasienMasuk": 1,
+      "pasienPindahan": 0,
+      "pasienDipindahkan": 0,
+      "keluarHidup": 1,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 0,
+      "lamaDirawat": 6,
+      "petugasInput": "Dedi Pratama, S.Tr.RMIK"
+    },
+    {
+      "id": "shri-2",
+      "tanggal": "2026-12-01",
+      "ruangId": "ranap-fatimah",
+      "pasienAwal": 15,
+      "pasienMasuk": 3,
+      "pasienPindahan": 0,
+      "pasienDipindahkan": 1,
+      "keluarHidup": 2,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 0,
+      "lamaDirawat": 14,
+      "petugasInput": "Dedi Pratama, S.Tr.RMIK"
+    },
+    {
+      "id": "shri-3",
+      "tanggal": "2026-12-01",
+      "ruangId": "ranap-usman",
+      "pasienAwal": 27,
+      "pasienMasuk": 5,
+      "pasienPindahan": 0,
+      "pasienDipindahkan": 0,
+      "keluarHidup": 4,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 0,
+      "lamaDirawat": 25,
+      "petugasInput": "Dedi Pratama, S.Tr.RMIK"
+    },
+    {
+      "id": "shri-4",
+      "tanggal": "2026-12-01",
+      "ruangId": "ranap-khadijah-dewasa",
+      "pasienAwal": 10,
+      "pasienMasuk": 2,
+      "pasienPindahan": 0,
+      "pasienDipindahkan": 0,
+      "keluarHidup": 2,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 0,
+      "lamaDirawat": 12,
+      "petugasInput": "Dedi Pratama, S.Tr.RMIK"
+    },
+    {
+      "id": "shri-5",
+      "tanggal": "2026-12-01",
+      "ruangId": "ranap-icu",
+      "pasienAwal": 9,
+      "pasienMasuk": 2,
+      "pasienPindahan": 1,
+      "pasienDipindahkan": 1,
+      "keluarHidup": 1,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 1,
+      "lamaDirawat": 14,
+      "petugasInput": "Dedi Pratama, S.Tr.RMIK"
+    },
+    {
+      "id": "shri-6",
+      "tanggal": "2026-12-01",
+      "ruangId": "ranap-khadijah-bayi",
+      "pasienAwal": 7,
+      "pasienMasuk": 1,
+      "pasienPindahan": 0,
+      "pasienDipindahkan": 0,
+      "keluarHidup": 1,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 0,
+      "lamaDirawat": 6,
+      "petugasInput": "Dedi Pratama, S.Tr.RMIK"
+    },
+    {
+      "id": "shri-7",
+      "tanggal": "2026-12-02",
+      "ruangId": "ranap-aisyah-dewasa",
+      "pasienAwal": 0,
+      "pasienMasuk": 0,
+      "pasienPindahan": 0,
+      "pasienDipindahkan": 0,
+      "keluarHidup": 0,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 0,
+      "lamaDirawat": 0,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "shri-8a",
+      "tanggal": "2026-12-02",
+      "ruangId": "ranap-aisyah-anak",
+      "pasienAwal": 7,
+      "pasienMasuk": 1,
+      "pasienPindahan": 0,
+      "pasienDipindahkan": 0,
+      "keluarHidup": 1,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 0,
+      "lamaDirawat": 7,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "shri-8",
+      "tanggal": "2026-12-02",
+      "ruangId": "ranap-fatimah",
+      "pasienAwal": 15,
+      "pasienMasuk": 3,
+      "pasienPindahan": 1,
+      "pasienDipindahkan": 0,
+      "keluarHidup": 3,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 0,
+      "lamaDirawat": 19,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "shri-9",
+      "tanggal": "2026-12-02",
+      "ruangId": "ranap-usman",
+      "pasienAwal": 28,
+      "pasienMasuk": 4,
+      "pasienPindahan": 0,
+      "pasienDipindahkan": 1,
+      "keluarHidup": 4,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 0,
+      "lamaDirawat": 27,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "shri-10",
+      "tanggal": "2026-12-02",
+      "ruangId": "ranap-khadijah-dewasa",
+      "pasienAwal": 10,
+      "pasienMasuk": 2,
+      "pasienPindahan": 0,
+      "pasienDipindahkan": 0,
+      "keluarHidup": 1,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 0,
+      "lamaDirawat": 7,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "shri-11",
+      "tanggal": "2026-12-02",
+      "ruangId": "ranap-icu",
+      "pasienAwal": 9,
+      "pasienMasuk": 1,
+      "pasienPindahan": 0,
+      "pasienDipindahkan": 0,
+      "keluarHidup": 1,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 0,
+      "lamaDirawat": 8,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "shri-12",
+      "tanggal": "2026-12-02",
+      "ruangId": "ranap-khadijah-bayi",
+      "pasienAwal": 7,
+      "pasienMasuk": 2,
+      "pasienPindahan": 0,
+      "pasienDipindahkan": 0,
+      "keluarHidup": 1,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 0,
+      "lamaDirawat": 7,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    }
+  ],
+  "censusSheets": [
+    {
+      "id": "sheet-ranap-aisyah-dewasa-2026-12-02",
+      "tanggal": "2026-12-02",
+      "ruangId": "ranap-aisyah-dewasa",
+      "pasienSebelumnyaL": 0,
+      "pasienSebelumnyaP": 0,
+      "tempatTidurTersedia": 12,
+      "masuk": [
+        {
+          "id": "row-1796299946570-wbf1p",
+          "noRM": "",
+          "namaPasien": "",
+          "kelas": "",
+          "jenisKelamin": "",
+          "umur": ""
+        }
+      ],
+      "keluar": [
+        {
+          "id": "row-1796305735469-jd3wt",
+          "noRM": "",
+          "namaPasien": "",
+          "kelas": "",
+          "jenisKelamin": "",
+          "umur": "",
+          "pembayaran": "",
+          "los": "",
+          "diagnosaKeluar": "",
+          "caraPulang": ""
+        }
+      ],
+      "pindahan": [],
+      "dipindahkan": [],
+      "meninggalKurang48": [],
+      "meninggalLebih48": []
+    },
+    {
+      "id": "sheet-ranap-aisyah-anak-2026-12-02",
+      "tanggal": "2026-12-02",
+      "ruangId": "ranap-aisyah-anak",
+      "pasienSebelumnyaL": -4,
+      "pasienSebelumnyaP": 3,
+      "tempatTidurTersedia": 4,
+      "masuk": [
+        {
+          "id": "m-1",
+          "noRM": "172467",
+          "namaPasien": "NURUL QOLBY ESA SHALWA",
+          "kelas": "2",
+          "jenisKelamin": "P",
+          "umur": 13
+        },
+        {
+          "id": "m-2",
+          "noRM": "098002",
+          "namaPasien": "KAMBARDIANTO",
+          "kelas": "1",
+          "jenisKelamin": "L",
+          "umur": 43
+        }
+      ],
+      "keluar": [
+        {
+          "id": "k-1",
+          "noRM": "172374",
+          "namaPasien": "RIMA NURMAYANTI",
+          "kelas": "2",
+          "jenisKelamin": "P",
+          "umur": 32,
+          "pembayaran": "B",
+          "los": 3,
+          "diagnosaKeluar": "GEA G4P2A1",
+          "caraPulang": "SEMBUH"
+        },
+        {
+          "id": "k-2",
+          "noRM": "172916",
+          "namaPasien": "RAHMAT",
+          "kelas": "1",
+          "jenisKelamin": "L",
+          "umur": 58,
+          "pembayaran": "B",
+          "los": 3,
+          "diagnosaKeluar": "OBS VOMITUS",
+          "caraPulang": "SEMBUH"
+        }
+      ],
+      "pindahan": [],
+      "dipindahkan": [],
+      "meninggalKurang48": [],
+      "meninggalLebih48": []
+    }
+  ],
+  "expeditionRows": [
+    {
+      "id": "exp-1",
+      "tanggal": "2026-12-01",
+      "namaPoli": "Poli Bedah",
+      "noRM": "172052",
+      "namaPasien": "AVIVA APRILIA",
+      "jaminan": "BPJS",
+      "jamPenyediaanRM": "07:30",
+      "keterangan": "DIRAWAT",
+      "pengembalian": true,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "exp-2",
+      "tanggal": "2026-12-01",
+      "namaPoli": "Poli Bedah",
+      "noRM": "170117",
+      "namaPasien": "SALMAN",
+      "jaminan": "BPJS",
+      "jamPenyediaanRM": "",
+      "keterangan": "",
+      "pengembalian": true,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "exp-3",
+      "tanggal": "2026-12-01",
+      "namaPoli": "Poli Bedah",
+      "noRM": "008367",
+      "namaPasien": "MINA",
+      "jaminan": "BPJS",
+      "jamPenyediaanRM": "",
+      "keterangan": "",
+      "pengembalian": true,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "exp-4",
+      "tanggal": "2026-12-01",
+      "namaPoli": "Poli Bedah",
+      "noRM": "098816",
+      "namaPasien": "WIWIN",
+      "jaminan": "BPJS",
+      "jamPenyediaanRM": "",
+      "keterangan": "",
+      "pengembalian": true,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "exp-5",
+      "tanggal": "2026-12-01",
+      "namaPoli": "Poli Anak",
+      "noRM": "068109",
+      "namaPasien": "M. KAEFAN",
+      "jaminan": "BPJS",
+      "jamPenyediaanRM": "07:40",
+      "keterangan": "",
+      "pengembalian": true,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "exp-6",
+      "tanggal": "2026-12-01",
+      "namaPoli": "Poli Bedah",
+      "noRM": "059681",
+      "namaPasien": "HJ. EEN",
+      "jaminan": "BPJS",
+      "jamPenyediaanRM": "",
+      "keterangan": "",
+      "pengembalian": true,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "exp-7",
+      "tanggal": "2026-12-01",
+      "namaPoli": "Poli Bedah",
+      "noRM": "092337",
+      "namaPasien": "DEPI PURNAMAN",
+      "jaminan": "BPJS",
+      "jamPenyediaanRM": "",
+      "keterangan": "",
+      "pengembalian": true,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "exp-8",
+      "tanggal": "2026-12-01",
+      "namaPoli": "Poli Bedah",
+      "noRM": "098953",
+      "namaPasien": "HENDRA",
+      "jaminan": "BPJS",
+      "jamPenyediaanRM": "08:00",
+      "keterangan": "DIRAWAT",
+      "pengembalian": true,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "exp-9",
+      "tanggal": "2026-12-01",
+      "namaPoli": "Poli Bedah",
+      "noRM": "173160",
+      "namaPasien": "DUDIH MULYADI",
+      "jaminan": "BPJS",
+      "jamPenyediaanRM": "",
+      "keterangan": "",
+      "pengembalian": true,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "exp-10",
+      "tanggal": "2026-12-01",
+      "namaPoli": "Poli Anak",
+      "noRM": "170994",
+      "namaPasien": "M. HADAI",
+      "jaminan": "BPJS",
+      "jamPenyediaanRM": "08:10",
+      "keterangan": "",
+      "pengembalian": true,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "exp-11",
+      "tanggal": "2026-12-01",
+      "namaPoli": "Poli Anak",
+      "noRM": "172565",
+      "namaPasien": "TRISA NAZMA M",
+      "jaminan": "BPJS",
+      "jamPenyediaanRM": "08:16",
+      "keterangan": "ASSEMBLING",
+      "pengembalian": true,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "exp-12",
+      "tanggal": "2026-12-01",
+      "namaPoli": "Poli Bedah",
+      "noRM": "173166",
+      "namaPasien": "SINDI SUPENDI",
+      "jaminan": "BPJS",
+      "jamPenyediaanRM": "09:00",
+      "keterangan": "",
+      "pengembalian": true,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "exp-13",
+      "tanggal": "2026-12-01",
+      "namaPoli": "Poli Bedah",
+      "noRM": "098002",
+      "namaPasien": "KAMBARDIANTO",
+      "jaminan": "BPJS",
+      "jamPenyediaanRM": "",
+      "keterangan": "DIRAWAT",
+      "pengembalian": true,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "exp-14",
+      "tanggal": "2026-12-01",
+      "namaPoli": "Poli Bedah",
+      "noRM": "055783",
+      "namaPasien": "UCE JUNAEDI",
+      "jaminan": "BPJS",
+      "jamPenyediaanRM": "",
+      "keterangan": "",
+      "pengembalian": true,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    }
+  ],
+  "wards": [
+    {
+      "id": "ranap-aisyah-anak",
+      "nama": "Ranap Aisyah Anak",
+      "kelas": "Kelas II · Anak",
+      "jumlahTT": 11
+    },
+    {
+      "id": "ranap-aisyah-dewasa",
+      "nama": "Ranap Aisyah Dewasa",
+      "kelas": "Kelas I · Dewasa",
+      "jumlahTT": 3
+    },
+    {
+      "id": "ranap-fatimah",
+      "nama": "Ranap Fatimah",
+      "kelas": "Kelas II",
+      "jumlahTT": 12
+    },
+    {
+      "id": "ranap-usman",
+      "nama": "Ranap Usman",
+      "kelas": "Kelas III",
+      "jumlahTT": 14
+    },
+    {
+      "id": "ranap-khadijah-dewasa",
+      "nama": "Ranap Khadijah Dewasa",
+      "kelas": "VIP · Dewasa",
+      "jumlahTT": 6
+    },
+    {
+      "id": "ranap-khadijah-bayi",
+      "nama": "Ranap Khadijah Bayi",
+      "kelas": "Khusus · Bayi",
+      "jumlahTT": 2
+    },
+    {
+      "id": "ranap-icu",
+      "nama": "ICU",
+      "kelas": "Intensif",
+      "jumlahTT": 5
+    }
+  ],
+  "doctors": [
+    {
+      "id": "doc-hijrah",
+      "nama": "dr. Hijrah Saputra WR, Sp.PD",
+      "spesialisasi": "Penyakit Dalam",
+      "avatarKey": "doctor_hendra"
+    },
+    {
+      "id": "doc-niko",
+      "nama": "dr. Niko Adhi Husni, Sp.PD., M.Kes., FINASIM",
+      "spesialisasi": "Penyakit Dalam",
+      "avatarKey": "doctor_budi"
+    },
+    {
+      "id": "doc-dhyniek",
+      "nama": "dr. Dhyniek Nurul F.L.A., Sp.A",
+      "spesialisasi": "Kesehatan Anak",
+      "avatarKey": "doctor_nadia"
+    },
+    {
+      "id": "doc-ferry",
+      "nama": "dr. Ferry Sudarsono, Sp.B",
+      "spesialisasi": "Bedah",
+      "avatarKey": "doctor_budi"
+    },
+    {
+      "id": "doc-haris",
+      "nama": "dr. Haris Nur, Sp.N",
+      "spesialisasi": "Neurologi (Syaraf)",
+      "avatarKey": "doctor_hendra"
+    },
+    {
+      "id": "doc-billy",
+      "nama": "dr. Billy Nusa Anggara T., Sp.OG",
+      "spesialisasi": "Obstetri & Ginekologi",
+      "avatarKey": "doctor_budi"
+    },
+    {
+      "id": "doc-muthiah",
+      "nama": "dr. Muthiah Nurul Izzah, Sp.OG",
+      "spesialisasi": "Obstetri & Ginekologi",
+      "avatarKey": "doctor_nadia"
+    },
+    {
+      "id": "doc-asep",
+      "nama": "dr. Asep Tajul Mutaqin, Sp.B",
+      "spesialisasi": "Bedah",
+      "avatarKey": "doctor_hendra"
+    }
+  ],
+  "staff": [
+    {
+      "id": "staff-siti",
+      "nama": "Siti Hindun, A.Md.Kes",
+      "jabatan": "Koordinator Instalasi RM",
+      "role": "Koordinator RM",
+      "avatarKey": "staff_rina"
+    },
+    {
+      "id": "staff-dedi",
+      "nama": "Dedi Pratama, S.Tr.RMIK",
+      "jabatan": "Petugas Pelaporan & Statistik",
+      "role": "Petugas Pelaporan",
+      "avatarKey": "doctor_budi"
+    },
+    {
+      "id": "staff-rina",
+      "nama": "Rina Kartika, A.Md.PK",
+      "jabatan": "Petugas Assembling & KLPCM",
+      "role": "Petugas Assembling",
+      "avatarKey": "doctor_nadia"
+    }
+  ],
+  "activeStaffId": "staff-siti",
+  "activityLog": [
+    {
+      "id": "act-1796305751781",
+      "timestamp": "2026-12-03 13:49",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Menghapus baris pada PASIEN MASUK 24 JAM TERAKHIR",
+      "target": "Ranap Aisyah Dewasa · 2026-12-02"
+    },
+    {
+      "id": "act-1796305748893",
+      "timestamp": "2026-12-03 13:49",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Menambah baris pada PASIEN MASUK 24 JAM TERAKHIR",
+      "target": "Ranap Aisyah Dewasa · 2026-12-02"
+    },
+    {
+      "id": "act-1796305742221",
+      "timestamp": "2026-12-03 13:49",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Menghapus baris pada PASIEN KELUAR 24 JAM TERAKHIR",
+      "target": "Ranap Aisyah Dewasa · 2026-12-02"
+    },
+    {
+      "id": "act-1796305735470",
+      "timestamp": "2026-12-03 13:48",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Menambah baris pada PASIEN KELUAR 24 JAM TERAKHIR",
+      "target": "Ranap Aisyah Dewasa · 2026-12-02"
+    },
+    {
+      "id": "act-1",
+      "timestamp": "2026-12-02 09:40",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Menginput Sensus Harian Rawat Inap (6 bangsal)",
+      "target": "Periode 2 Des 2026"
+    },
+    {
+      "id": "act-2",
+      "timestamp": "2026-12-01 15:45",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Mengembalikan berkas KLPCM ke DPJP",
+      "target": "RM-482871 · R. Mawar"
+    },
+    {
+      "id": "act-3",
+      "timestamp": "2026-12-01 14:20",
+      "actor": "Rina Kartika, A.Md.PK",
+      "action": "Mencatat ketidaklengkapan Resume Medis",
+      "target": "RM-482894 · R. Melati"
+    }
+  ]
+}

@@ -5,3 +5,7 @@ coverage/
 *.log
 .env*
 !.env.example
+.aistudio/
+tsconfig.tsbuildinfo
+*.lnk
+data/server.pid

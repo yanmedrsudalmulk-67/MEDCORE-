@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, HardDrive, RefreshCw } from 'lucide-react';
 import { getCensusSheetLabel } from '@/lib/rm-types';
 import type {
   ActiveTab,
@@ -36,37 +36,52 @@ import OutpatientExpeditionView from './OutpatientExpeditionView';
 import ReportsView from './ReportsView';
 import RecordFormModal from './RecordFormModal';
 
-const STORAGE_KEY = 'medika_rm_hospital_store_v5';
+const STORAGE_KEY = 'medika_rm_hospital_store_v6';
+type FileSyncStatus = 'loading' | 'saving' | 'saved' | 'error';
 
-// Module-level external store backed by localStorage (React 19 useSyncExternalStore compliant)
+// Module-level external store backed by local file API + localStorage cache (React 19 useSyncExternalStore compliant)
 let clientCache: MedikaStoreState | null = null;
 const storeListeners = new Set<() => void>();
+
+function normalizeStoredJson(saved: string): Partial<MedikaStoreState> {
+  const normalizedJson = saved
+    .replace(/Siti Nuraini/g, 'Siti Hindun')
+    .replace(/Siti Hindun, A\.Md\.PK/g, 'Siti Hindun, A.Md.Kes');
+  return JSON.parse(normalizedJson) as Partial<MedikaStoreState>;
+}
+
+function readLocalStorageBackup(): MedikaStoreState | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY);
+    if (!saved) return null;
+    const parsed = normalizeStoredJson(saved);
+    if (
+      Array.isArray(parsed.records) &&
+      Array.isArray(parsed.census) &&
+      Array.isArray(parsed.wards)
+    ) {
+      return { ...INITIAL_MEDIKA_STATE, ...parsed };
+    }
+  } catch {
+    // Ignore malformed localStorage cache
+  }
+  return null;
+}
+
+function writeLocalStorageMirror(next: MedikaStoreState) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+}
 
 function readClientStore(): MedikaStoreState {
   if (typeof window === 'undefined') return INITIAL_MEDIKA_STATE;
   if (clientCache) return clientCache;
-  try {
-    const saved = window.localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const normalizedJson = saved
-        .replace(/Siti Nuraini/g, 'Siti Hindun')
-        .replace(/Siti Hindun, A\.Md\.PK/g, 'Siti Hindun, A.Md.Kes');
-      const parsed = JSON.parse(normalizedJson) as Partial<MedikaStoreState>;
-      if (
-        Array.isArray(parsed.records) &&
-        Array.isArray(parsed.census) &&
-        Array.isArray(parsed.censusSheets) &&
-        Array.isArray(parsed.expeditionRows) &&
-        Array.isArray(parsed.wards)
-      ) {
-        clientCache = { ...INITIAL_MEDIKA_STATE, ...parsed };
-        return clientCache;
-      }
-    }
-  } catch {
-    // Fall back cleanly to seed state
-  }
-  clientCache = INITIAL_MEDIKA_STATE;
+  clientCache = readLocalStorageBackup() ?? INITIAL_MEDIKA_STATE;
   return clientCache;
 }
 
@@ -81,20 +96,21 @@ function subscribeStore(listener: () => void): () => void {
   };
 }
 
+function replaceExternalStore(next: MedikaStoreState) {
+  clientCache = next;
+  writeLocalStorageMirror(next);
+  storeListeners.forEach((l) => l());
+}
+
 function updateExternalStore(
   updater:
     | MedikaStoreState
     | ((prev: MedikaStoreState) => MedikaStoreState)
-) {
+): MedikaStoreState {
   const prev = readClientStore();
   const next = typeof updater === 'function' ? updater(prev) : updater;
-  clientCache = next;
-  try {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage quota errors gracefully
-  }
-  storeListeners.forEach((l) => l());
+  replaceExternalStore(next);
+  return next;
 }
 
 function triggerDownload(filename: string, content: string, mimeType: string) {
@@ -119,11 +135,167 @@ export default function MedikaApp() {
     readClientStore,
     getServerStore
   );
-  const [activeTab, setActiveTab] = useState<ActiveTab>('assembling');
+  const [activeTab, setActiveTab] = useState<ActiveTab>('ringkasan');
   const [isNewRecordOpen, setIsNewRecordOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [fileSyncStatus, setFileSyncStatus] = useState<FileSyncStatus>('loading');
+  const [storageFilePath, setStorageFilePath] = useState<string>('data/medika-store.json');
 
-  const setStore = updateExternalStore;
+  const userMutatedBeforeHydrateRef = useRef(false);
+  const debounceTimerRef = useRef<number | null>(null);
+  const pendingStateRef = useRef<MedikaStoreState | null>(null);
+  const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const latestSaveSeqRef = useRef(0);
+
+  const persistStoreToFile = useCallback((stateToSave: MedikaStoreState) => {
+    const seq = ++latestSaveSeqRef.current;
+    pendingStateRef.current = null;
+    setFileSyncStatus('saving');
+
+    const nextTask = saveQueueRef.current
+      .catch(() => {})
+      .then(async () => {
+        const response = await fetch('/api/store', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(stateToSave),
+        });
+        if (!response.ok) {
+          throw new Error(`HTTP ${response.status}`);
+        }
+        const result = (await response.json()) as {
+          ok?: boolean;
+          filePath?: string;
+        };
+        if (result.filePath) {
+          setStorageFilePath(result.filePath);
+        }
+        if (seq === latestSaveSeqRef.current && !pendingStateRef.current) {
+          setFileSyncStatus('saved');
+        }
+      })
+      .catch(() => {
+        if (seq === latestSaveSeqRef.current) {
+          setFileSyncStatus('error');
+        }
+      });
+
+    saveQueueRef.current = nextTask;
+  }, []);
+
+  const setStore = useCallback(
+    (
+      updater:
+        | MedikaStoreState
+        | ((prev: MedikaStoreState) => MedikaStoreState),
+      options?: { immediate?: boolean }
+    ) => {
+      userMutatedBeforeHydrateRef.current = true;
+      const next = updateExternalStore(updater);
+      pendingStateRef.current = next;
+
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+
+      if (options?.immediate) {
+        persistStoreToFile(next);
+      } else {
+        setFileSyncStatus('saving');
+        debounceTimerRef.current = window.setTimeout(() => {
+          debounceTimerRef.current = null;
+          if (pendingStateRef.current) {
+            persistStoreToFile(pendingStateRef.current);
+          }
+        }, 250);
+      }
+    },
+    [persistStoreToFile]
+  );
+
+  // Hydrate authoritative data from `<app>/data/medika-store.json` on startup
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadFromLocalFile() {
+      try {
+        const res = await fetch('/api/store', { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = (await res.json()) as {
+          ok?: boolean;
+          fileExists?: boolean;
+          filePath?: string;
+          state?: MedikaStoreState;
+        };
+        if (cancelled) return;
+        if (data.filePath) {
+          setStorageFilePath(data.filePath);
+        }
+        if (userMutatedBeforeHydrateRef.current) {
+          return;
+        }
+        if (data.fileExists && data.state) {
+          replaceExternalStore(data.state);
+          setFileSyncStatus('saved');
+        } else {
+          // Seed or migrate existing localStorage data into `<app>/data/medika-store.json`
+          const initialPayload = readLocalStorageBackup() ?? INITIAL_MEDIKA_STATE;
+          replaceExternalStore(initialPayload);
+          persistStoreToFile(initialPayload);
+        }
+      } catch {
+        if (!cancelled) {
+          setFileSyncStatus('error');
+        }
+      }
+    }
+
+    loadFromLocalFile();
+    return () => {
+      cancelled = true;
+    };
+  }, [persistStoreToFile]);
+
+  // Flush any pending debounced edits when closing or hiding the tab
+  useEffect(() => {
+    function flushPendingSave() {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      if (!pendingStateRef.current) return;
+      const payload = JSON.stringify(pendingStateRef.current);
+      pendingStateRef.current = null;
+      if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+        const blob = new Blob([payload], { type: 'application/json' });
+        navigator.sendBeacon('/api/store', blob);
+      } else {
+        fetch('/api/store', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: payload,
+          keepalive: true,
+        }).catch(() => {});
+      }
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'hidden') {
+        flushPendingSave();
+      }
+    }
+
+    window.addEventListener('pagehide', flushPendingSave);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingSave);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+      }
+    };
+  }, []);
 
   // Auto-dismiss feedback toast
   useEffect(() => {
@@ -170,142 +342,160 @@ export default function MedikaApp() {
   }
 
   function handleToggleChecklistItem(recordId: string, itemId: string) {
-    setStore((prev) => {
-      const nextRecords = prev.records.map((rec) => {
-        if (rec.id !== recordId) return rec;
-        const nextChecklist = rec.checklist.map((item) =>
-          item.id === itemId ? { ...item, completed: !item.completed } : item
-        );
-        const nextStatus = deriveRecordStatus(nextChecklist, rec.status);
+    setStore(
+      (prev) => {
+        const nextRecords = prev.records.map((rec) => {
+          if (rec.id !== recordId) return rec;
+          const nextChecklist = rec.checklist.map((item) =>
+            item.id === itemId ? { ...item, completed: !item.completed } : item
+          );
+          const nextStatus = deriveRecordStatus(nextChecklist, rec.status);
+          return {
+            ...rec,
+            checklist: nextChecklist,
+            status: nextStatus,
+            petugasAssembling: activeStaff.nama,
+            updatedAt: new Date().toISOString(),
+          };
+        });
+        const updated = nextRecords.find((r) => r.id === recordId);
         return {
-          ...rec,
-          checklist: nextChecklist,
-          status: nextStatus,
-          petugasAssembling: activeStaff.nama,
-          updatedAt: new Date().toISOString(),
+          ...prev,
+          records: nextRecords,
+          activityLog: appendActivity(
+            prev,
+            'Memperbarui ceklis kelengkapan formulir',
+            updated ? updated.noRM : recordId
+          ),
         };
-      });
-      const updated = nextRecords.find((r) => r.id === recordId);
-      return {
-        ...prev,
-        records: nextRecords,
-        activityLog: appendActivity(
-          prev,
-          'Memperbarui ceklis kelengkapan formulir',
-          updated ? updated.noRM : recordId
-        ),
-      };
-    });
+      },
+      { immediate: true }
+    );
   }
 
   function handleMarkAllComplete(recordId: string) {
     const targetRec = store.records.find((r) => r.id === recordId);
-    setStore((prev) => ({
-      ...prev,
-      records: prev.records.map((rec) => {
-        if (rec.id !== recordId) return rec;
-        return {
-          ...rec,
-          checklist: rec.checklist.map((c) => ({ ...c, completed: true })),
-          status: 'lengkap',
-          petugasAssembling: activeStaff.nama,
-          updatedAt: new Date().toISOString(),
-        };
+    setStore(
+      (prev) => ({
+        ...prev,
+        records: prev.records.map((rec) => {
+          if (rec.id !== recordId) return rec;
+          return {
+            ...rec,
+            checklist: rec.checklist.map((c) => ({ ...c, completed: true })),
+            status: 'lengkap',
+            petugasAssembling: activeStaff.nama,
+            updatedAt: new Date().toISOString(),
+          };
+        }),
+        activityLog: appendActivity(
+          prev,
+          'Menyelesaikan & memverifikasi berkas Lengkap',
+          targetRec ? `${targetRec.noRM} · ${targetRec.namaPasien}` : recordId
+        ),
       }),
-      activityLog: appendActivity(
-        prev,
-        'Menyelesaikan & memverifikasi berkas Lengkap',
-        targetRec ? `${targetRec.noRM} · ${targetRec.namaPasien}` : recordId
-      ),
-    }));
+      { immediate: true }
+    );
     showFeedback(`Berkas ${targetRec?.noRM ?? ''} ditandai Lengkap.`);
   }
 
   function handleSendToDpjp(recordId: string) {
     const targetRec = store.records.find((r) => r.id === recordId);
-    setStore((prev) => ({
-      ...prev,
-      records: prev.records.map((rec) => {
-        if (rec.id !== recordId) return rec;
-        return {
-          ...rec,
-          status: 'ke_dpjp',
-          petugasAssembling: activeStaff.nama,
-          updatedAt: new Date().toISOString(),
-        };
+    setStore(
+      (prev) => ({
+        ...prev,
+        records: prev.records.map((rec) => {
+          if (rec.id !== recordId) return rec;
+          return {
+            ...rec,
+            status: 'ke_dpjp',
+            petugasAssembling: activeStaff.nama,
+            updatedAt: new Date().toISOString(),
+          };
+        }),
+        activityLog: appendActivity(
+          prev,
+          'Mengembalikan berkas KLPCM ke DPJP',
+          targetRec ? `${targetRec.noRM} · ${targetRec.namaPasien}` : recordId
+        ),
       }),
-      activityLog: appendActivity(
-        prev,
-        'Mengembalikan berkas KLPCM ke DPJP',
-        targetRec ? `${targetRec.noRM} · ${targetRec.namaPasien}` : recordId
-      ),
-    }));
+      { immediate: true }
+    );
     showFeedback(`Berkas ${targetRec?.noRM ?? ''} diteruskan ke DPJP.`);
   }
 
   function handleReopenRecord(recordId: string) {
     const targetRec = store.records.find((r) => r.id === recordId);
-    setStore((prev) => ({
-      ...prev,
-      records: prev.records.map((rec) => {
-        if (rec.id !== recordId) return rec;
-        return {
-          ...rec,
-          status: 'belum_lengkap',
-          checklist: rec.checklist.map((c, idx) =>
-            idx === 2 ? { ...c, completed: false } : c
-          ),
-          updatedAt: new Date().toISOString(),
-        };
+    setStore(
+      (prev) => ({
+        ...prev,
+        records: prev.records.map((rec) => {
+          if (rec.id !== recordId) return rec;
+          return {
+            ...rec,
+            status: 'belum_lengkap',
+            checklist: rec.checklist.map((c, idx) =>
+              idx === 2 ? { ...c, completed: false } : c
+            ),
+            updatedAt: new Date().toISOString(),
+          };
+        }),
+        activityLog: appendActivity(
+          prev,
+          'Membuka kembali berkas untuk revisi assembling',
+          targetRec ? targetRec.noRM : recordId
+        ),
       }),
-      activityLog: appendActivity(
-        prev,
-        'Membuka kembali berkas untuk revisi assembling',
-        targetRec ? targetRec.noRM : recordId
-      ),
-    }));
+      { immediate: true }
+    );
     showFeedback(`Berkas ${targetRec?.noRM ?? ''} dibuka kembali untuk revisi.`);
   }
 
   function handleAddNote(recordId: string, noteText: string) {
     const targetRec = store.records.find((r) => r.id === recordId);
-    setStore((prev) => ({
-      ...prev,
-      records: prev.records.map((rec) => {
-        if (rec.id !== recordId) return rec;
-        return {
-          ...rec,
-          catatanTambahan: [
-            {
-              id: `note-${Date.now()}`,
-              text: noteText,
-              author: activeStaff.nama,
-              createdAt: nowStamp(),
-            },
-            ...rec.catatanTambahan,
-          ],
-          updatedAt: new Date().toISOString(),
-        };
+    setStore(
+      (prev) => ({
+        ...prev,
+        records: prev.records.map((rec) => {
+          if (rec.id !== recordId) return rec;
+          return {
+            ...rec,
+            catatanTambahan: [
+              {
+                id: `note-${Date.now()}`,
+                text: noteText,
+                author: activeStaff.nama,
+                createdAt: nowStamp(),
+              },
+              ...rec.catatanTambahan,
+            ],
+            updatedAt: new Date().toISOString(),
+          };
+        }),
+        activityLog: appendActivity(
+          prev,
+          'Menambahkan catatan KLPCM',
+          targetRec ? targetRec.noRM : recordId
+        ),
       }),
-      activityLog: appendActivity(
-        prev,
-        'Menambahkan catatan KLPCM',
-        targetRec ? targetRec.noRM : recordId
-      ),
-    }));
+      { immediate: true }
+    );
     showFeedback('Catatan KLPCM berhasil disimpan.');
   }
 
   function handleAddRecord(newRecord: MedicalRecordFile) {
-    setStore((prev) => ({
-      ...prev,
-      records: [newRecord, ...prev.records],
-      activityLog: appendActivity(
-        prev,
-        'Menginput berkas assembling baru',
-        `${newRecord.noRM} · ${newRecord.namaPasien}`
-      ),
-    }));
+    setStore(
+      (prev) => ({
+        ...prev,
+        records: [newRecord, ...prev.records],
+        activityLog: appendActivity(
+          prev,
+          'Menginput berkas assembling baru',
+          `${newRecord.noRM} · ${newRecord.namaPasien}`
+        ),
+      }),
+      { immediate: true }
+    );
     showFeedback(`Berkas ${newRecord.noRM} berhasil ditambahkan.`);
   }
 
@@ -320,59 +510,65 @@ export default function MedikaApp() {
       resolvedSheetLabel !== sheet.ruangId
         ? resolvedSheetLabel
         : (ward?.nama ?? sheet.ruangId);
-    setStore((prev) => {
-      const existsIdx = prev.censusSheets.findIndex(
-        (s) => s.tanggal === sheet.tanggal && s.ruangId === sheet.ruangId
-      );
-      const nextSheets =
-        existsIdx >= 0
-          ? prev.censusSheets.map((s, idx) => (idx === existsIdx ? sheet : s))
-          : [sheet, ...prev.censusSheets];
+    setStore(
+      (prev) => {
+        const existsIdx = prev.censusSheets.findIndex(
+          (s) => s.tanggal === sheet.tanggal && s.ruangId === sheet.ruangId
+        );
+        const nextSheets =
+          existsIdx >= 0
+            ? prev.censusSheets.map((s, idx) => (idx === existsIdx ? sheet : s))
+            : [sheet, ...prev.censusSheets];
 
-      const syncedEntry: DailyCensusEntry = syncSheetToDailyCensusEntry(
-        sheet,
-        activeStaff.nama
-      );
-      const existingCensusIdx = prev.census.findIndex(
-        (c) => c.tanggal === sheet.tanggal && c.ruangId === sheet.ruangId
-      );
-      const nextCensus =
-        existingCensusIdx >= 0
-          ? prev.census.map((c, idx) =>
-              idx === existingCensusIdx
-                ? { ...syncedEntry, id: c.id }
-                : c
-            )
-          : [syncedEntry, ...prev.census];
+        const syncedEntry: DailyCensusEntry = syncSheetToDailyCensusEntry(
+          sheet,
+          activeStaff.nama
+        );
+        const existingCensusIdx = prev.census.findIndex(
+          (c) => c.tanggal === sheet.tanggal && c.ruangId === sheet.ruangId
+        );
+        const nextCensus =
+          existingCensusIdx >= 0
+            ? prev.census.map((c, idx) =>
+                idx === existingCensusIdx
+                  ? { ...syncedEntry, id: c.id }
+                  : c
+              )
+            : [syncedEntry, ...prev.census];
 
-      return {
-        ...prev,
-        censusSheets: nextSheets,
-        census: nextCensus,
-        activityLog: silent
-          ? prev.activityLog
-          : appendActivity(
-              prev,
-              description,
-              `${displayWardName} · ${sheet.tanggal}`
-            ),
-      };
-    });
+        return {
+          ...prev,
+          censusSheets: nextSheets,
+          census: nextCensus,
+          activityLog: silent
+            ? prev.activityLog
+            : appendActivity(
+                prev,
+                description,
+                `${displayWardName} · ${sheet.tanggal}`
+              ),
+        };
+      },
+      { immediate: !silent }
+    );
     if (!silent) {
       showFeedback(`${description} (${displayWardName}).`);
     }
   }
 
   function handleAddExpeditionRow(row: OutpatientExpeditionRow) {
-    setStore((prev) => ({
-      ...prev,
-      expeditionRows: [...prev.expeditionRows, row],
-      activityLog: appendActivity(
-        prev,
-        'Menambah baris Ekspedisi Rawat Jalan',
-        `Tanggal ${row.tanggal}`
-      ),
-    }));
+    setStore(
+      (prev) => ({
+        ...prev,
+        expeditionRows: [...prev.expeditionRows, row],
+        activityLog: appendActivity(
+          prev,
+          'Menambah baris Ekspedisi Rawat Jalan',
+          `Tanggal ${row.tanggal}`
+        ),
+      }),
+      { immediate: true }
+    );
     showFeedback('Baris baru Ekspedisi Rawat Jalan ditambahkan.');
   }
 
@@ -381,29 +577,35 @@ export default function MedikaApp() {
     patch: Partial<OutpatientExpeditionRow>,
     silent = true
   ) {
-    setStore((prev) => ({
-      ...prev,
-      expeditionRows: prev.expeditionRows.map((row) =>
-        row.id === rowId
-          ? { ...row, ...patch, petugasInput: activeStaff.nama }
-          : row
-      ),
-    }));
+    setStore(
+      (prev) => ({
+        ...prev,
+        expeditionRows: prev.expeditionRows.map((row) =>
+          row.id === rowId
+            ? { ...row, ...patch, petugasInput: activeStaff.nama }
+            : row
+        ),
+      }),
+      { immediate: !silent }
+    );
     if (!silent) {
       showFeedback('Data Ekspedisi Rawat Jalan diperbarui.');
     }
   }
 
   function handleDeleteExpeditionRow(rowId: string) {
-    setStore((prev) => ({
-      ...prev,
-      expeditionRows: prev.expeditionRows.filter((row) => row.id !== rowId),
-      activityLog: appendActivity(
-        prev,
-        'Menghapus baris Ekspedisi Rawat Jalan',
-        rowId
-      ),
-    }));
+    setStore(
+      (prev) => ({
+        ...prev,
+        expeditionRows: prev.expeditionRows.filter((row) => row.id !== rowId),
+        activityLog: appendActivity(
+          prev,
+          'Menghapus baris Ekspedisi Rawat Jalan',
+          rowId
+        ),
+      }),
+      { immediate: true }
+    );
     showFeedback('Baris Ekspedisi Rawat Jalan dihapus.');
   }
 
@@ -417,28 +619,34 @@ export default function MedikaApp() {
   }
 
   function handleAddWard(ward: WardMaster) {
-    setStore((prev) => ({
-      ...prev,
-      wards: [...prev.wards, ward],
-      activityLog: appendActivity(
-        prev,
-        'Menambahkan ruang perawatan baru',
-        `${ward.nama} (${ward.jumlahTT} TT)`
-      ),
-    }));
+    setStore(
+      (prev) => ({
+        ...prev,
+        wards: [...prev.wards, ward],
+        activityLog: appendActivity(
+          prev,
+          'Menambahkan ruang perawatan baru',
+          `${ward.nama} (${ward.jumlahTT} TT)`
+        ),
+      }),
+      { immediate: true }
+    );
     showFeedback(`Ruang ${ward.nama} berhasil ditambahkan.`);
   }
 
   function handleAddDoctor(doctor: DoctorMaster) {
-    setStore((prev) => ({
-      ...prev,
-      doctors: [...prev.doctors, doctor],
-      activityLog: appendActivity(
-        prev,
-        'Menambahkan master dokter DPJP',
-        doctor.nama
-      ),
-    }));
+    setStore(
+      (prev) => ({
+        ...prev,
+        doctors: [...prev.doctors, doctor],
+        activityLog: appendActivity(
+          prev,
+          'Menambahkan master dokter DPJP',
+          doctor.nama
+        ),
+      }),
+      { immediate: true }
+    );
     showFeedback(`${doctor.nama} berhasil ditambahkan.`);
   }
 
@@ -758,13 +966,6 @@ export default function MedikaApp() {
     showFeedback('Rekap Ekspedisi Rawat Jalan (.csv) berhasil diunduh.');
   }
 
-  function handleQuickExportCsv() {
-    if (activeTab === 'sensus') exportCensusCsv();
-    else if (activeTab === 'ekspedisi') exportExpeditionCsv();
-    else if (activeTab === 'ringkasan') exportWardQualityCsv();
-    else exportAssemblingCsv();
-  }
-
   function handleExportJsonBackup() {
     triggerDownload(
       `backup-medika-rm-${new Date().toISOString().slice(0, 10)}.json`,
@@ -775,29 +976,36 @@ export default function MedikaApp() {
   }
 
   function handleImportJsonBackup(parsed: MedikaStoreState) {
-    setStore(parsed);
-    showFeedback('Data backup JSON berhasil dipulihkan.');
+    setStore(parsed, { immediate: true });
+    showFeedback('Data backup JSON berhasil dipulihkan ke file lokal.');
   }
 
   function handleResetDemoData() {
-    setStore(INITIAL_MEDIKA_STATE);
-    showFeedback('Data dikembalikan ke data awal RS.');
+    setStore(INITIAL_MEDIKA_STATE, { immediate: true });
+    showFeedback('Data dikembalikan ke data awal RS di file lokal.');
   }
 
   return (
-    <div className="min-h-screen px-3 py-4 sm:px-6 sm:py-6">
-      <div className="mx-auto max-w-[1380px] rounded-[30px] bg-white p-5 sm:p-7 shadow-xl shadow-[#181B2C]/6 border border-[#E6E9F5]">
+    <div className="min-h-screen px-2.5 py-3 sm:px-5 sm:py-5">
+      <div
+        className={`neu-shell-3d mx-auto rounded-[32px] transition-[max-width] duration-200 ${
+          activeTab === 'sensus'
+            ? 'max-w-[1560px] p-4 sm:p-5'
+            : 'max-w-[1380px] p-5 sm:p-7'
+        }`}
+      >
         <TopNavHeader
           activeTab={activeTab}
           onSelectTab={setActiveTab}
           staff={store.staff}
           activeStaff={activeStaff}
           onSelectStaff={(staffId) => {
-            setStore((prev) => ({ ...prev, activeStaffId: staffId }));
+            setStore((prev) => ({ ...prev, activeStaffId: staffId }), {
+              immediate: true,
+            });
             const next = store.staff.find((s) => s.id === staffId);
             if (next) showFeedback(`Petugas aktif diganti ke ${next.nama}.`);
           }}
-          onQuickExportCsv={handleQuickExportCsv}
           incompleteBadgeCount={incompleteBadgeCount}
         />
 
@@ -843,7 +1051,6 @@ export default function MedikaApp() {
                   wards={store.wards}
                   activeStaffName={activeStaff.nama}
                   onSaveSheet={handleSaveCensusSheet}
-                  onExportCensusCsv={exportCensusCsv}
                 />
               )}
 
@@ -878,6 +1085,49 @@ export default function MedikaApp() {
             </motion.div>
           </AnimatePresence>
         </main>
+
+        {/* Local File Storage Indicator Bar */}
+        <footer className="no-print mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-[#D9D9D9] pt-4 text-[11px] text-[#5C647D]">
+          <div className="flex items-center gap-2 min-w-0">
+            <HardDrive className="h-3.5 w-3.5 text-[#0F4ABE] shrink-0" aria-hidden="true" />
+            <span className="font-semibold text-[#0A1638] shrink-0">
+              Penyimpanan Lokal:
+            </span>
+            <code
+              title={storageFilePath}
+              className="truncate rounded-md bg-white border border-[#D9DCE3] px-2 py-0.5 font-mono text-[10px] text-[#0F4ABE] shadow-2xs"
+            >
+              {storageFilePath}
+            </code>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {fileSyncStatus === 'loading' && (
+              <span className="neu-pill-3d rounded-full px-2.5 py-0.5 font-medium text-[#5C647D]">
+                Memuat data file...
+              </span>
+            )}
+            {fileSyncStatus === 'saving' && (
+              <span className="rounded-full bg-[#E8EEFF] px-2.5 py-0.5 font-medium text-[#0F4ABE]">
+                Menyimpan ke file...
+              </span>
+            )}
+            {fileSyncStatus === 'saved' && (
+              <span className="rounded-full bg-[#EAF8EF] px-2.5 py-0.5 font-medium text-[#15803D]">
+                Tersimpan otomatis di komputer
+              </span>
+            )}
+            {fileSyncStatus === 'error' && (
+              <button
+                type="button"
+                onClick={() => persistStoreToFile(readClientStore())}
+                className="inline-flex items-center gap-1 rounded-full bg-[#FFF0F0] px-2.5 py-0.5 font-semibold text-[#D9383A] hover:bg-[#FFE2E2] transition-colors"
+              >
+                <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                <span>Gagal simpan · Coba lagi</span>
+              </button>
+            )}
+          </div>
+        </footer>
       </div>
 
       {/* Input Berkas RM Modal */}
@@ -895,9 +1145,9 @@ export default function MedikaApp() {
         <div
           role="status"
           aria-live="polite"
-          className="no-print fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-full bg-[#181B2C] px-4 py-2.5 text-xs font-semibold text-white shadow-xl shadow-[#181B2C]/25"
+          className="no-print btn-blue-3d fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-full px-4 py-2.5 text-xs font-semibold text-white"
         >
-          <CheckCircle2 className="h-4 w-4 text-[#8E86FF] shrink-0" aria-hidden="true" />
+          <CheckCircle2 className="h-4 w-4 text-white shrink-0" aria-hidden="true" />
           <span>{toastMessage}</span>
         </div>
       )}

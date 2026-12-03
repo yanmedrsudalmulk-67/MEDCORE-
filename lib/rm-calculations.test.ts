@@ -69,7 +69,7 @@ test('SHRI daily census row computes pasienAkhir, totalKeluar, and hariPerawatan
   const row = calculateCensusRowMetrics({
     id: 'test-1',
     tanggal: '2026-12-01',
-    ruangId: 'ward-flamboyan',
+    ruangId: 'ranap-aisyah-dewasa',
     pasienAwal: 20,
     pasienMasuk: 4,
     pasienPindahan: 1,
@@ -150,7 +150,7 @@ test('hospital efficiency indicators follow Kemenkes RI formulas (BOR, AvLOS, TO
       {
         id: 'shri-partial',
         tanggal: '2026-12-03',
-        ruangId: 'ward-flamboyan',
+        ruangId: 'ranap-aisyah-dewasa',
         pasienAwal: 19,
         pasienMasuk: 3,
         pasienPindahan: 0,
@@ -219,7 +219,7 @@ test('outpatient expedition recap groups by poli, counts returns, and computes t
     { id: '3', tanggal: '2026-12-01', namaPoli: 'Poli Penyakit Dalam' as const, noRM: '03', namaPasien: 'C', jaminan: 'BPJS' as const, jamPenyediaanRM: '08:10', keterangan: 'DIRAWAT', pengembalian: false, petugasInput: 'Siti Hindun' },
     { id: '4', tanggal: '2026-12-01', namaPoli: 'Poli Anak' as const, noRM: '04', namaPasien: 'D', jaminan: 'Tunai' as const, jamPenyediaanRM: '08:15', keterangan: '', pengembalian: true, petugasInput: 'Siti Hindun' },
     { id: '5', tanggal: '2026-12-01', namaPoli: 'Poli Anak' as const, noRM: '05', namaPasien: 'E', jaminan: 'Tunai' as const, jamPenyediaanRM: '08:20', keterangan: '', pengembalian: true, petugasInput: 'Siti Hindun' },
-    { id: '6', tanggal: '2026-12-01', namaPoli: 'Poli Umum' as const, noRM: '06', namaPasien: 'F', jaminan: 'KTP KK' as const, jamPenyediaanRM: '08:25', keterangan: '', pengembalian: false, petugasInput: 'Siti Hindun' },
+    { id: '6', tanggal: '2026-12-01', namaPoli: 'Poli Umum' as const, noRM: '06', namaPasien: 'F', jaminan: 'KTP/KK' as const, jamPenyediaanRM: '08:25', keterangan: '', pengembalian: false, petugasInput: 'Siti Hindun' },
   ];
 
   const recap = calculateOutpatientExpeditionRecap(sampleRows);

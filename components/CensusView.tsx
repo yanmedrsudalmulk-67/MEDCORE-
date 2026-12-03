@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Calendar, Download, FileSpreadsheet, Plus, Printer, Trash2 } from 'lucide-react';
+import { Calendar, Plus, Trash2 } from 'lucide-react';
 import {
   CENSUS_WARD_GROUPS,
   type CensusClass,
@@ -29,7 +29,6 @@ interface CensusViewProps {
     description: string,
     silent?: boolean
   ) => void;
-  onExportCensusCsv: (sheet: DailyCensusSheet) => void;
 }
 
 const SECTION_LABELS: Record<CensusSheetSectionKey, string> = {
@@ -101,7 +100,6 @@ function createEmptySheet(
 export default function CensusView({
   censusSheets,
   onSaveSheet,
-  onExportCensusCsv,
 }: CensusViewProps) {
   const [selectedDate, setSelectedDate] = useState<string>('2026-12-02');
   const [selectedGroupId, setSelectedGroupId] = useState<string>(
@@ -345,17 +343,17 @@ export default function CensusView({
     return { jenisKelamin: gender, umur: Number(cleaned) };
   }
 
-  // Exact original crisp Excel styling (pure white headers & TOTAL rows, 1px black borders)
+  // Exact original crisp Excel styling (pure white headers & TOTAL rows, 1px black borders, compact height to fit full view)
   const thClass =
-    'border border-black bg-white px-1 py-0.5 text-center font-bold text-[10px] leading-tight text-black select-none';
+    'border border-black bg-white px-0.5 py-0.5 text-center font-bold text-[9px] xl:text-[10px] leading-tight text-black select-none';
   const tdInputCell =
-    'border border-black p-0 text-[10px] leading-tight text-black h-[22px] align-middle bg-white focus-within:bg-[#EEF2FF] transition-colors';
+    'border border-black p-0 text-[9.5px] xl:text-[10px] leading-tight text-black h-[20px] align-middle bg-white focus-within:bg-[#EEF2FF] transition-colors';
   const tdToggleCell =
-    'border border-black p-0 text-center font-mono text-[10px] leading-tight text-black h-[22px] align-middle tabular-nums cursor-pointer select-none hover:bg-[#F3F4F6] transition-colors';
+    'border border-black p-0 text-center font-mono text-[9.5px] xl:text-[10px] leading-tight text-black h-[20px] align-middle tabular-nums cursor-pointer select-none hover:bg-[#F3F4F6] transition-colors';
   const tdTotalClass =
-    'border border-black bg-white px-1 py-1 text-center font-bold font-mono text-[10px] leading-tight text-black tabular-nums';
+    'border border-black bg-white px-0.5 py-0.5 text-center font-bold font-mono text-[9.5px] xl:text-[10px] leading-tight text-black tabular-nums';
   const addRowBtnClass =
-    'no-print inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded border border-black/30 bg-white text-black hover:bg-[#181B2C] hover:border-[#181B2C] hover:text-white transition-colors';
+    'no-print inline-flex h-[16px] w-[16px] shrink-0 items-center justify-center rounded border border-black/30 bg-white text-black hover:bg-[#0F4ABE] hover:border-[#0F4ABE] hover:text-white transition-colors';
 
   function renderKelasCells(
     currentKelas: CensusClass,
@@ -440,88 +438,72 @@ export default function CensusView({
   }
 
   return (
-    <div className="space-y-3">
-      {/* Clean Toolbar (no 6 dark input buttons — direct inline input in table cells) */}
-      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-[20px] border border-[#ECEEF6] bg-[#FAFBFD] px-4 py-2.5">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <Calendar className="h-4 w-4 text-[#5B50F0]" aria-hidden="true" />
-            <label
-              htmlFor="sensus-date-picker"
-              className="text-xs font-semibold text-[#171928]"
-            >
-              Tanggal Sensus:
-            </label>
-            <input
-              id="sensus-date-picker"
-              type="date"
-              value={selectedDate}
-              onChange={(e) => setSelectedDate(e.target.value)}
-              className="rounded-full border border-[#DCE0EE] bg-white px-3 py-1.5 text-xs font-semibold text-[#171928] tabular-nums focus:border-[#5B50F0] focus:outline-none"
-            />
-          </div>
-
-          <div className="flex items-center gap-2">
-            <label
-              htmlFor="sensus-ward-picker"
-              className="text-xs font-semibold text-[#171928]"
-            >
-              Ruang Rawat:
-            </label>
-            <select
-              id="sensus-ward-picker"
-              value={activeGroup.id}
-              onChange={(e) => handleSelectWardGroup(e.target.value)}
-              className="rounded-full border border-[#DCE0EE] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#171928] focus:border-[#5B50F0] focus:outline-none"
-            >
-              {CENSUS_WARD_GROUPS.map((group) => (
-                <option key={group.id} value={group.id}>
-                  {group.nama}
-                  {group.sheets.length > 1
-                    ? ` (${group.sheets.length} Sheet)`
-                    : ''}
-                </option>
-              ))}
-            </select>
-          </div>
+    <div className="space-y-4">
+      {/* Page Header matching ReportsView style + Top-Right Date Picker */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="font-heading text-2xl sm:text-[28px] font-bold tracking-tight text-[#0F4ABE] text-balance">
+            SENSUS HARIAN RAWAT INAP
+          </h1>
+          <p className="mt-1 text-sm text-[#5C647D]">
+            Input mutasi pasien 24 jam, pemantauan kapasitas tempat tidur (TT), dan rekapitulasi harian tiap ruang rawat inap.
+          </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => onExportCensusCsv(currentSheet)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE0EE] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#171928] hover:border-[#5B50F0] transition-colors"
+        <div className="no-print neu-card flex items-center gap-2.5 rounded-full px-4 py-2 shrink-0">
+          <Calendar className="h-4 w-4 text-[#0F4ABE] shrink-0" aria-hidden="true" />
+          <label
+            htmlFor="sensus-date-picker"
+            className="text-xs font-semibold text-[#0A1638] whitespace-nowrap"
           >
-            <Download
-              className="h-3.5 w-3.5 text-[#5B50F0]"
-              aria-hidden="true"
-            />
-            <span>CSV</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[#DCE0EE] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#171928] hover:border-[#5B50F0] transition-colors"
-          >
-            <Printer
-              className="h-3.5 w-3.5 text-[#5B50F0]"
-              aria-hidden="true"
-            />
-            <span>Cetak</span>
-          </button>
+            Tanggal Sensus:
+          </label>
+          <input
+            id="sensus-date-picker"
+            type="date"
+            value={selectedDate}
+            onChange={(e) => setSelectedDate(e.target.value)}
+            className="neu-inset-3d rounded-full px-3 py-1 text-xs font-semibold text-[#0A1638] tabular-nums focus:border-[#0F4ABE] focus:bg-white focus:outline-none cursor-pointer"
+          />
         </div>
       </div>
 
-      {/* EXCEL WORKSHEET WITH INTEGRATED SHEET TABS FOR MULTI-SHEET WARDS */}
+      {/* Horizontal Left-to-Right Room Sheet Strip (1-Click switching without icons/sheet badges & clean spacing) */}
+      <div
+        role="tablist"
+        aria-label="Pilih ruang rawat inap sensus harian"
+        className="no-scrollbar no-print mb-2 flex items-center justify-start gap-2.5 overflow-x-auto lg:overflow-visible px-1 pt-1 pb-3"
+      >
+        {CENSUS_WARD_GROUPS.map((group) => {
+          const isGroupActive = group.id === activeGroup.id;
+          return (
+            <button
+              key={group.id}
+              type="button"
+              role="tab"
+              aria-selected={isGroupActive}
+              onClick={() => handleSelectWardGroup(group.id)}
+              className={`inline-flex items-center rounded-full px-4 py-2 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-all ${
+                isGroupActive
+                  ? 'btn-blue-3d text-white'
+                  : 'neu-pill-3d text-[#0A1638] hover:text-[#0F4ABE]'
+              }`}
+            >
+              <span>{group.nama}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* EXCEL WORKSHEET WITH INTEGRATED SUB-ROOM TABS FOR MULTI-ROOM WARDS */}
       <div>
         {activeGroup.sheets.length > 1 && (
           <div
             role="tablist"
-            aria-label={`Pilihan sheet untuk ${activeGroup.nama}`}
+            aria-label={`Pilihan sub-ruangan untuk ${activeGroup.nama}`}
             className="no-print flex items-end gap-1 pl-3"
           >
-            {activeGroup.sheets.map((sheetTab, idx) => {
+            {activeGroup.sheets.map((sheetTab) => {
               const isActive = sheetTab.id === activeSheetMeta.id;
               return (
                 <button
@@ -530,37 +512,29 @@ export default function CensusView({
                   role="tab"
                   aria-selected={isActive}
                   onClick={() => setSelectedSheetId(sheetTab.id)}
-                  className={`inline-flex items-center gap-2 rounded-t-lg px-4 text-xs font-bold cursor-pointer ${
+                  className={`inline-flex items-center rounded-t-lg px-4 text-xs font-bold cursor-pointer ${
                     isActive
                       ? 'relative z-10 -mb-[2px] border-2 border-b-0 border-black bg-white pt-2 pb-2.5 text-[#107C41]'
                       : 'border border-b-0 border-black/30 bg-[#EEF2F6] py-1.5 text-[#475569] hover:bg-[#E2E8F0] hover:text-black'
                   }`}
                 >
-                  <FileSpreadsheet
-                    className={`h-3.5 w-3.5 ${
-                      isActive ? 'text-[#107C41]' : 'text-[#64748B]'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  <span>
-                    Sheet {idx + 1}: {sheetTab.label}
-                  </span>
+                  <span>{sheetTab.label}</span>
                 </button>
               );
             })}
           </div>
         )}
 
-        <div className="overflow-x-auto rounded-lg border-2 border-black bg-white p-3 shadow-sm">
-          <div className="w-[1280px] mx-auto bg-white text-black">
+        <div className="no-scrollbar overflow-x-auto rounded-[18px] border-2 border-black bg-white p-2.5 shadow-sm">
+          <div className="w-full min-w-[960px] mx-auto bg-white text-black">
             {/* Top Title Banner with Excel Green Highlight Line */}
             <div className="text-center pb-1">
               <div className="border-b-2 border-[#107C41] pb-0.5">
-                <h1 className="text-sm font-bold tracking-wide text-black uppercase">
+                <p className="text-[13px] font-bold tracking-wide text-black uppercase">
                   SENSUS HARIAN RAWAT INAP
-                </h1>
+                </p>
               </div>
-              <p className="mt-0.5 text-xs font-bold tracking-wide text-black uppercase">
+              <p className="mt-0.5 text-[11px] font-bold tracking-wide text-black uppercase">
                 DARI PUKUL 00.01 S/D 00.00 ·{' '}
                 <span className="font-semibold">
                   {activeSheetMeta.label.toUpperCase()} (
@@ -577,33 +551,33 @@ export default function CensusView({
             className="w-full border-collapse border border-black table-fixed"
           >
             <colgroup>
-              {/* Masuk (8 cols = 420px) */}
-              <col className="w-[62px]" />
-              <col className="w-[194px]" />
-              <col className="w-[22px]" />
-              <col className="w-[22px]" />
-              <col className="w-[22px]" />
-              <col className="w-[44px]" />
-              <col className="w-[27px]" />
-              <col className="w-[27px]" />
-              {/* Keluar (17 cols = 860px) */}
-              <col className="w-[62px]" />
-              <col className="w-[172px]" />
-              <col className="w-[22px]" />
-              <col className="w-[22px]" />
-              <col className="w-[22px]" />
-              <col className="w-[44px]" />
-              <col className="w-[26px]" />
-              <col className="w-[26px]" />
-              <col className="w-[22px]" />
-              <col className="w-[22px]" />
-              <col className="w-[30px]" />
-              <col className="w-[22px]" />
-              <col className="w-[64px]" />
-              <col className="w-[134px]" />
-              <col className="w-[54px]" />
-              <col className="w-[38px]" />
-              <col className="w-[58px]" />
+              {/* Masuk (8 cols = 33.34%) */}
+              <col className="w-[4.92%]" />
+              <col className="w-[15.40%]" />
+              <col className="w-[1.75%]" />
+              <col className="w-[1.75%]" />
+              <col className="w-[1.75%]" />
+              <col className="w-[3.49%]" />
+              <col className="w-[2.14%]" />
+              <col className="w-[2.14%]" />
+              {/* Keluar (17 cols = 66.66%) */}
+              <col className="w-[4.92%]" />
+              <col className="w-[13.65%]" />
+              <col className="w-[1.75%]" />
+              <col className="w-[1.75%]" />
+              <col className="w-[1.75%]" />
+              <col className="w-[3.49%]" />
+              <col className="w-[2.06%]" />
+              <col className="w-[2.06%]" />
+              <col className="w-[1.75%]" />
+              <col className="w-[1.75%]" />
+              <col className="w-[2.38%]" />
+              <col className="w-[1.75%]" />
+              <col className="w-[5.08%]" />
+              <col className="w-[10.62%]" />
+              <col className="w-[4.28%]" />
+              <col className="w-[3.02%]" />
+              <col className="w-[4.60%]" />
             </colgroup>
             <thead>
               <tr>
@@ -923,38 +897,38 @@ export default function CensusView({
 
           {/* =================================================================== */}
           {/* BAND 2: PINDAHAN | DIPINDAHKAN | MENINGGAL <48 JAM & >48 JAM        */}
-          {/* Seamless single-border joined Excel layout (758px + 522px = 1280px) */}
+          {/* Seamless single-border full-width joined Excel layout               */}
           {/* =================================================================== */}
-          <div className="mt-2 flex items-start w-full">
-            {/* Left Unified Table: PINDAHAN (330px) + DIPINDAHKAN (428px) = 758px */}
-            <div className="w-[758px] shrink-0">
+          <div className="mt-1.5 flex items-start w-full">
+            {/* Left Unified Table: 59.22% */}
+            <div className="w-[59.22%] shrink-0">
               <table
                 aria-label="Tabel Pasien Pindahan dan Pasien Dipindahkan 24 Jam Terakhir"
                 className="w-full border-collapse border border-black table-fixed"
               >
                 <colgroup>
-                  {/* Pindahan (8 cols = 330px) */}
-                  <col className="w-[50px]" />
-                  <col className="w-[128px]" />
-                  <col className="w-[20px]" />
-                  <col className="w-[20px]" />
-                  <col className="w-[20px]" />
-                  <col className="w-[40px]" />
-                  <col className="w-[26px]" />
-                  <col className="w-[26px]" />
-                  {/* Dipindahkan (12 cols = 428px) */}
-                  <col className="w-[50px]" />
-                  <col className="w-[134px]" />
-                  <col className="w-[20px]" />
-                  <col className="w-[20px]" />
-                  <col className="w-[20px]" />
-                  <col className="w-[40px]" />
-                  <col className="w-[24px]" />
-                  <col className="w-[24px]" />
-                  <col className="w-[22px]" />
-                  <col className="w-[22px]" />
-                  <col className="w-[30px]" />
-                  <col className="w-[22px]" />
+                  {/* Pindahan (8 cols) */}
+                  <col className="w-[6.60%]" />
+                  <col className="w-[16.89%]" />
+                  <col className="w-[2.64%]" />
+                  <col className="w-[2.64%]" />
+                  <col className="w-[2.64%]" />
+                  <col className="w-[5.28%]" />
+                  <col className="w-[3.43%]" />
+                  <col className="w-[3.43%]" />
+                  {/* Dipindahkan (12 cols) */}
+                  <col className="w-[6.60%]" />
+                  <col className="w-[17.68%]" />
+                  <col className="w-[2.64%]" />
+                  <col className="w-[2.64%]" />
+                  <col className="w-[2.64%]" />
+                  <col className="w-[5.28%]" />
+                  <col className="w-[3.17%]" />
+                  <col className="w-[3.17%]" />
+                  <col className="w-[2.90%]" />
+                  <col className="w-[2.90%]" />
+                  <col className="w-[3.96%]" />
+                  <col className="w-[2.87%]" />
                 </colgroup>
                 <thead>
                   <tr>
@@ -1243,27 +1217,27 @@ export default function CensusView({
               </table>
             </div>
 
-            {/* Right Stacked Tables: MENINGGAL <48J & >48J (523px with -ml-[1px] shared seam) */}
-            <div className="w-[523px] -ml-[1px] shrink-0 flex flex-col">
+            {/* Right Stacked Tables: MENINGGAL <48J & >48J (40.78% with -ml-[1px] shared seam) */}
+            <div className="w-[40.78%] -ml-[1px] shrink-0 flex flex-col">
               {/* Sub-table A: MENINGGAL SEBELUM 48 JAM */}
               <table
                 aria-label="Tabel Pasien Meninggal Dunia Sebelum 48 Jam"
                 className="w-full border-collapse border border-black table-fixed"
               >
                 <colgroup>
-                  <col className="w-[50px]" />
-                  <col className="w-[133px]" />
-                  <col className="w-[20px]" />
-                  <col className="w-[20px]" />
-                  <col className="w-[20px]" />
-                  <col className="w-[40px]" />
-                  <col className="w-[24px]" />
-                  <col className="w-[24px]" />
-                  <col className="w-[22px]" />
-                  <col className="w-[22px]" />
-                  <col className="w-[30px]" />
-                  <col className="w-[22px]" />
-                  <col className="w-[96px]" />
+                  <col className="w-[9.56%]" />
+                  <col className="w-[25.43%]" />
+                  <col className="w-[3.82%]" />
+                  <col className="w-[3.82%]" />
+                  <col className="w-[3.82%]" />
+                  <col className="w-[7.65%]" />
+                  <col className="w-[4.59%]" />
+                  <col className="w-[4.59%]" />
+                  <col className="w-[4.21%]" />
+                  <col className="w-[4.21%]" />
+                  <col className="w-[5.74%]" />
+                  <col className="w-[4.21%]" />
+                  <col className="w-[18.35%]" />
                 </colgroup>
                 <thead>
                   <tr>
@@ -1478,19 +1452,19 @@ export default function CensusView({
                 className="w-full -mt-[1px] border-collapse border border-black table-fixed"
               >
                 <colgroup>
-                  <col className="w-[50px]" />
-                  <col className="w-[133px]" />
-                  <col className="w-[20px]" />
-                  <col className="w-[20px]" />
-                  <col className="w-[20px]" />
-                  <col className="w-[40px]" />
-                  <col className="w-[24px]" />
-                  <col className="w-[24px]" />
-                  <col className="w-[22px]" />
-                  <col className="w-[22px]" />
-                  <col className="w-[30px]" />
-                  <col className="w-[22px]" />
-                  <col className="w-[96px]" />
+                  <col className="w-[9.56%]" />
+                  <col className="w-[25.43%]" />
+                  <col className="w-[3.82%]" />
+                  <col className="w-[3.82%]" />
+                  <col className="w-[3.82%]" />
+                  <col className="w-[7.65%]" />
+                  <col className="w-[4.59%]" />
+                  <col className="w-[4.59%]" />
+                  <col className="w-[4.21%]" />
+                  <col className="w-[4.21%]" />
+                  <col className="w-[5.74%]" />
+                  <col className="w-[4.21%]" />
+                  <col className="w-[18.35%]" />
                 </colgroup>
                 <thead>
                   <tr>
@@ -1704,10 +1678,10 @@ export default function CensusView({
           {/* =================================================================== */}
           {/* BAND 3: REKAPITULASI (ROWS 1..15) | KETERANGAN & CATATAN            */}
           {/* =================================================================== */}
-          <div className="mt-3 flex items-start gap-8">
-            {/* Left: REKAPITULASI TABLE (591px) */}
-            <div className="w-[591px] shrink-0">
-              <div className="border border-b-0 border-black bg-white py-1 text-center font-bold text-[11px] uppercase">
+          <div className="mt-2.5 flex items-start gap-6">
+            {/* Left: REKAPITULASI TABLE (46.2% fluid full-fit) */}
+            <div className="w-[46.2%] min-w-[460px] shrink-0">
+              <div className="border border-b-0 border-black bg-white py-1 text-center font-bold text-[10px] uppercase">
                 REKAPITULASI
               </div>
               <table
@@ -1715,18 +1689,18 @@ export default function CensusView({
                 className="w-full border-collapse border border-black table-fixed"
               >
                 <colgroup>
-                  <col className="w-[34px]" />
-                  <col className="w-[165px]" />
-                  <col className="w-[48px]" />
-                  <col className="w-[38px]" />
-                  <col className="w-[38px]" />
-                  <col className="w-[58px]" />
-                  <col className="w-[46px]" />
-                  <col className="w-[46px]" />
-                  <col className="w-[28px]" />
-                  <col className="w-[28px]" />
-                  <col className="w-[28px]" />
-                  <col className="w-[34px]" />
+                  <col className="w-[5.75%]" />
+                  <col className="w-[27.92%]" />
+                  <col className="w-[8.12%]" />
+                  <col className="w-[6.43%]" />
+                  <col className="w-[6.43%]" />
+                  <col className="w-[9.81%]" />
+                  <col className="w-[7.78%]" />
+                  <col className="w-[7.78%]" />
+                  <col className="w-[4.74%]" />
+                  <col className="w-[4.74%]" />
+                  <col className="w-[4.74%]" />
+                  <col className="w-[5.76%]" />
                 </colgroup>
                 <thead>
                   <tr>

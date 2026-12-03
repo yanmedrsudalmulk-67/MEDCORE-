@@ -66,17 +66,17 @@ export const CENSUS_WARD_GROUPS: CensusWardGroup[] = [
     sheets: [{ id: 'ranap-fatimah', label: 'Ranap Fatimah', defaultTT: 16 }],
   },
   {
-    id: 'group-usman',
-    nama: 'Ranap Usman',
-    sheets: [{ id: 'ranap-usman', label: 'Ranap Usman', defaultTT: 16 }],
-  },
-  {
     id: 'group-khadijah',
     nama: 'Ranap Khadijah',
     sheets: [
       { id: 'ranap-khadijah-dewasa', label: 'Ranap Khadijah Dewasa', defaultTT: 12 },
       { id: 'ranap-khadijah-bayi', label: 'Ranap Khadijah Bayi', defaultTT: 10 },
     ],
+  },
+  {
+    id: 'group-usman',
+    nama: 'Ranap Usman',
+    sheets: [{ id: 'ranap-usman', label: 'Ranap Usman', defaultTT: 16 }],
   },
   {
     id: 'group-icu',

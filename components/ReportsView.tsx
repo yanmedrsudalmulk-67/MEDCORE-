@@ -139,10 +139,10 @@ export default function ReportsView({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl sm:text-[28px] font-bold tracking-tight text-[#171928] text-balance">
+          <h1 className="font-heading text-2xl sm:text-[28px] font-bold tracking-tight text-[#0F4ABE] text-balance">
             Pusat Laporan &amp; Master Data RS
           </h1>
-          <p className="mt-1 text-sm text-[#6E738E]">
+          <p className="mt-1 text-sm text-[#5C647D]">
             Ekspor laporan siap Excel (CSV), cetak rekap manajemen, backup data, serta kelola kapasitas tempat tidur (TT) &amp; DPJP.
           </p>
         </div>
@@ -151,15 +151,15 @@ export default function ReportsView({
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-2 rounded-full border border-[#E6E8F2] bg-white px-4 py-2.5 text-xs font-semibold text-[#171928] hover:border-[#5B50F0]/40"
+            className="neu-pill-3d inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold text-[#0A1638] hover:text-[#0F4ABE] cursor-pointer"
           >
-            <Printer className="h-4 w-4 text-[#5B50F0]" aria-hidden="true" />
+            <Printer className="h-4 w-4 text-[#0F4ABE]" aria-hidden="true" />
             <span>Cetak Laporan</span>
           </button>
           <button
             type="button"
             onClick={onExportJsonBackup}
-            className="inline-flex items-center gap-2 rounded-full bg-[#181B2C] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#2B304D]"
+            className="btn-blue-3d inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold text-white cursor-pointer"
           >
             <Download className="h-4 w-4" aria-hidden="true" />
             <span>Backup JSON</span>
@@ -167,14 +167,14 @@ export default function ReportsView({
         </div>
       </div>
 
-      {/* Signature Dark Export Hub */}
-      <section className="rounded-[28px] bg-[#181B2C] p-5 sm:p-6 text-white">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/10">
+      {/* Signature Image-2 Cobalt Royal Blue 3D Export Hub */}
+      <section className="card-blue-3d rounded-[28px] p-5 sm:p-6 text-white">
+        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/18">
           <div>
-            <h2 className="text-base font-bold text-white">
+            <h2 className="font-heading text-base font-bold text-white">
               Ekspor Laporan Siap Excel (.CSV UTF-8)
             </h2>
-            <p className="text-xs text-[#A2A7C2]">
+            <p className="text-xs text-white/80">
               Format rapi dengan UTF-8 BOM sehingga langsung terbuka rapi di Microsoft Excel tanpa rumus manual.
             </p>
           </div>
@@ -190,7 +190,7 @@ export default function ReportsView({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 rounded-full bg-white/10 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/20"
+              className="water-glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/30 cursor-pointer"
             >
               <Upload className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Restore JSON</span>
@@ -198,7 +198,7 @@ export default function ReportsView({
             <button
               type="button"
               onClick={onResetDemoData}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/20 px-3.5 py-2 text-xs font-semibold text-[#D6D9EE] hover:bg-white/10"
+              className="inline-flex items-center gap-1.5 rounded-full border border-white/30 bg-white/12 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/22 cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Reset Contoh</span>
@@ -213,58 +213,58 @@ export default function ReportsView({
         )}
 
         <div className="mt-5 grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="rounded-[22px] bg-[#22263C] p-5 flex flex-col justify-between gap-4">
+          <div className="neu-card rounded-[22px] p-5 text-[#0A1638] flex flex-col justify-between gap-4 transition-transform duration-200 hover:-translate-y-1">
             <div>
-              <FileSpreadsheet className="h-6 w-6 text-[#9B94FF]" aria-hidden="true" />
-              <h3 className="mt-3 text-sm font-bold text-white">
+              <FileSpreadsheet className="h-6 w-6 text-[#0F4ABE]" aria-hidden="true" />
+              <h3 className="font-heading mt-3 text-sm font-bold text-[#0A1638]">
                 Rekap Assembling &amp; KLPCM
               </h3>
-              <p className="mt-1 text-xs text-[#A2A7C2] leading-relaxed">
+              <p className="mt-1 text-xs text-[#5C647D] leading-relaxed">
                 Berisi No. RM, Pasien, Bangsal, DPJP, Diagnosa ICD-10, ketepatan 2×24 jam, dan skor kelengkapan ({totalRecords} berkas).
               </p>
             </div>
             <button
               type="button"
               onClick={onExportAssemblingCsv}
-              className="w-full rounded-full bg-[#5B50F0] px-4 py-2.5 text-xs font-semibold text-white hover:bg-[#4B40DC] transition-colors"
+              className="btn-blue-3d w-full rounded-full px-4 py-2.5 text-xs font-semibold text-white cursor-pointer"
             >
               Unduh CSV Assembling
             </button>
           </div>
 
-          <div className="rounded-[22px] bg-gradient-to-br from-[#645CD9] to-[#4E46B8] p-5 flex flex-col justify-between gap-4">
+          <div className="neu-card rounded-[22px] p-5 text-[#0A1638] flex flex-col justify-between gap-4 transition-transform duration-200 hover:-translate-y-1">
             <div>
-              <FileSpreadsheet className="h-6 w-6 text-white" aria-hidden="true" />
-              <h3 className="mt-3 text-sm font-bold text-white">
+              <FileSpreadsheet className="h-6 w-6 text-[#0F4ABE]" aria-hidden="true" />
+              <h3 className="font-heading mt-3 text-sm font-bold text-[#0A1638]">
                 Rekap Sensus Harian &amp; Indikator
               </h3>
-              <p className="mt-1 text-xs text-white/80 leading-relaxed">
+              <p className="mt-1 text-xs text-[#5C647D] leading-relaxed">
                 Data lengkap mutasi harian pasien, Hari Perawatan (HP), Lama Dirawat, dan ringkasan BOR/AvLOS/TOI/BTO ({totalCensusRows} baris).
               </p>
             </div>
             <button
               type="button"
               onClick={onExportCensusCsv}
-              className="w-full rounded-full bg-white px-4 py-2.5 text-xs font-bold text-[#181B2C] hover:bg-[#F3F4FA] transition-colors"
+              className="btn-blue-3d w-full rounded-full px-4 py-2.5 text-xs font-bold text-white cursor-pointer"
             >
               Unduh CSV Sensus Harian
             </button>
           </div>
 
-          <div className="rounded-[22px] bg-[#22263C] p-5 flex flex-col justify-between gap-4">
+          <div className="neu-card rounded-[22px] p-5 text-[#0A1638] flex flex-col justify-between gap-4 transition-transform duration-200 hover:-translate-y-1">
             <div>
-              <FileSpreadsheet className="h-6 w-6 text-[#9B94FF]" aria-hidden="true" />
-              <h3 className="mt-3 text-sm font-bold text-white">
+              <FileSpreadsheet className="h-6 w-6 text-[#0F4ABE]" aria-hidden="true" />
+              <h3 className="font-heading mt-3 text-sm font-bold text-[#0A1638]">
                 Rekap Mutu per Bangsal
               </h3>
-              <p className="mt-1 text-xs text-[#A2A7C2] leading-relaxed">
+              <p className="mt-1 text-xs text-[#5C647D] leading-relaxed">
                 Siap setor ke Komite Mutu &amp; Direksi RS: persentase kelengkapan dokumen dan kepatuhan pengembalian per ruangan ({wards.length} bangsal).
               </p>
             </div>
             <button
               type="button"
               onClick={onExportWardQualityCsv}
-              className="w-full rounded-full bg-white/15 px-4 py-2.5 text-xs font-semibold text-white hover:bg-white/25 transition-colors"
+              className="btn-blue-3d w-full rounded-full px-4 py-2.5 text-xs font-semibold text-white cursor-pointer"
             >
               Unduh CSV Mutu Bangsal
             </button>
@@ -275,40 +275,40 @@ export default function ReportsView({
       {/* Master Data Management: Wards (TT) & Doctors (DPJP) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Wards & Bed Count Master */}
-        <section className="lg:col-span-7 rounded-[26px] border border-[#ECEEF6] bg-white p-5 sm:p-6">
-          <div className="flex items-center justify-between gap-2 pb-4 border-b border-[#F0F1F7]">
+        <section className="neu-card lg:col-span-7 rounded-[26px] p-5 sm:p-6">
+          <div className="flex items-center justify-between gap-2 pb-4 border-b border-[#E4E7EE]">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-2xl bg-[#F0EFFF] text-[#5B50F0]">
+              <span className="neu-pill-3d flex h-9 w-9 items-center justify-center rounded-2xl text-[#0F4ABE]">
                 <Building2 className="h-4 w-4" aria-hidden="true" />
               </span>
               <div>
-                <h2 className="text-base font-bold text-[#171928]">
+                <h2 className="font-heading text-base font-bold text-[#0A1638]">
                   Master Ruang Perawatan &amp; Tempat Tidur (TT)
                 </h2>
-                <p className="text-xs text-[#6E738E]">
+                <p className="text-xs text-[#5C647D]">
                   Mengubah jumlah TT langsung memperbarui perhitungan BOR, TOI, dan BTO.
                 </p>
               </div>
             </div>
-            <span className="font-mono text-xs font-bold text-[#5B50F0] tabular-nums">
+            <span className="neu-pill-3d rounded-full px-3 py-1 font-mono text-xs font-bold text-[#0F4ABE] tabular-nums">
               Total {totalBeds} TT
             </span>
           </div>
 
-          <div className="mt-4 divide-y divide-[#F1F2F8]">
+          <div className="mt-4 divide-y divide-[#EFF1F6]">
             {wards.map((ward) => (
               <div
                 key={ward.id}
                 className="flex items-center justify-between gap-3 py-3"
               >
                 <div>
-                  <p className="text-sm font-semibold text-[#171928]">{ward.nama}</p>
-                  <p className="text-xs text-[#6E738E]">{ward.kelas}</p>
+                  <p className="text-sm font-semibold text-[#0A1638]">{ward.nama}</p>
+                  <p className="text-xs text-[#5C647D]">{ward.kelas}</p>
                 </div>
                 <div className="flex items-center gap-2">
                   <label
                     htmlFor={`tt-${ward.id}`}
-                    className="text-xs text-[#6E738E]"
+                    className="text-xs text-[#5C647D]"
                   >
                     Jumlah TT:
                   </label>
@@ -324,7 +324,7 @@ export default function ReportsView({
                         onUpdateWardBeds(ward.id, val);
                       }
                     }}
-                    className="w-20 rounded-xl border border-[#DFE2EE] bg-[#F8F9FD] px-2.5 py-1.5 text-right font-mono text-xs font-bold text-[#171928] tabular-nums focus:border-[#5B50F0] focus:bg-white focus:outline-none"
+                    className="neu-inset-3d w-20 rounded-xl px-2.5 py-1.5 text-right font-mono text-xs font-bold text-[#0A1638] tabular-nums focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
                   />
                 </div>
               </div>
@@ -333,9 +333,9 @@ export default function ReportsView({
 
           <form
             onSubmit={handleAddWard}
-            className="no-print mt-5 pt-4 border-t border-[#ECEEF6] space-y-2.5"
+            className="no-print mt-5 pt-4 border-t border-[#E4E7EE] space-y-2.5"
           >
-            <p className="text-xs font-semibold text-[#171928]">
+            <p className="text-xs font-semibold text-[#0A1638]">
               Tambah Ruang Perawatan Baru
             </p>
             <div className="flex flex-wrap gap-2">
@@ -345,7 +345,7 @@ export default function ReportsView({
                 placeholder="Nama bangsal (misal: R. Dahlia)"
                 value={newWardName}
                 onChange={(e) => setNewWardName(e.target.value)}
-                className="flex-1 min-w-[150px] rounded-xl border border-[#DFE2EE] bg-[#F8F9FD] px-3 py-2 text-xs"
+                className="neu-inset-3d flex-1 min-w-[150px] rounded-xl px-3 py-2 text-xs focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
               />
               <input
                 type="text"
@@ -353,7 +353,7 @@ export default function ReportsView({
                 placeholder="Kelas"
                 value={newWardClass}
                 onChange={(e) => setNewWardClass(e.target.value)}
-                className="w-28 rounded-xl border border-[#DFE2EE] bg-[#F8F9FD] px-3 py-2 text-xs"
+                className="neu-inset-3d w-28 rounded-xl px-3 py-2 text-xs focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
               />
               <input
                 type="number"
@@ -363,11 +363,11 @@ export default function ReportsView({
                 placeholder="TT"
                 value={newWardBeds}
                 onChange={(e) => setNewWardBeds(e.target.value)}
-                className="w-20 rounded-xl border border-[#DFE2EE] bg-[#F8F9FD] px-3 py-2 text-xs tabular-nums"
+                className="neu-inset-3d w-20 rounded-xl px-3 py-2 text-xs tabular-nums focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
               />
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 rounded-full bg-[#5B50F0] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4B40DC]"
+                className="btn-blue-3d inline-flex items-center gap-1 rounded-full px-4 py-2 text-xs font-semibold text-white cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Tambah</span>
@@ -382,35 +382,35 @@ export default function ReportsView({
         </section>
 
         {/* Doctor DPJP Master */}
-        <section className="lg:col-span-5 rounded-[26px] border border-[#ECEEF6] bg-white p-5 sm:p-6">
-          <div className="flex items-center gap-2.5 pb-4 border-b border-[#F0F1F7]">
-            <span className="flex h-9 w-9 items-center justify-center rounded-2xl bg-[#F0EFFF] text-[#5B50F0]">
+        <section className="neu-card lg:col-span-5 rounded-[26px] p-5 sm:p-6">
+          <div className="flex items-center gap-2.5 pb-4 border-b border-[#E4E7EE]">
+            <span className="neu-pill-3d flex h-9 w-9 items-center justify-center rounded-2xl text-[#0F4ABE]">
               <UserPlus className="h-4 w-4" aria-hidden="true" />
             </span>
             <div>
-              <h2 className="text-base font-bold text-[#171928]">
+              <h2 className="font-heading text-base font-bold text-[#0A1638]">
                 Master Dokter DPJP
               </h2>
-              <p className="text-xs text-[#6E738E]">
+              <p className="text-xs text-[#5C647D]">
                 Daftar dokter penanggung jawab untuk form assembling &amp; audit KLPCM.
               </p>
             </div>
           </div>
 
-          <div className="mt-4 divide-y divide-[#F1F2F8]">
+          <div className="mt-4 divide-y divide-[#EFF1F6]">
             {doctors.map((doc) => (
               <div key={doc.id} className="py-3">
-                <p className="text-sm font-semibold text-[#171928]">{doc.nama}</p>
-                <p className="text-xs text-[#6E738E]">{doc.spesialisasi}</p>
+                <p className="text-sm font-semibold text-[#0A1638]">{doc.nama}</p>
+                <p className="text-xs text-[#5C647D]">{doc.spesialisasi}</p>
               </div>
             ))}
           </div>
 
           <form
             onSubmit={handleAddDoctor}
-            className="no-print mt-5 pt-4 border-t border-[#ECEEF6] space-y-2.5"
+            className="no-print mt-5 pt-4 border-t border-[#E4E7EE] space-y-2.5"
           >
-            <p className="text-xs font-semibold text-[#171928]">
+            <p className="text-xs font-semibold text-[#0A1638]">
               Tambah Dokter DPJP Baru
             </p>
             <input
@@ -419,7 +419,7 @@ export default function ReportsView({
               placeholder="dr. Nama Lengkap, Sp.OG"
               value={newDocName}
               onChange={(e) => setNewDocName(e.target.value)}
-              className="w-full rounded-xl border border-[#DFE2EE] bg-[#F8F9FD] px-3 py-2 text-xs"
+              className="neu-inset-3d w-full rounded-xl px-3 py-2 text-xs focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
             />
             <div className="flex gap-2">
               <input
@@ -428,11 +428,11 @@ export default function ReportsView({
                 placeholder="Spesialisasi (misal: Obstetri & Ginekologi)"
                 value={newDocSpec}
                 onChange={(e) => setNewDocSpec(e.target.value)}
-                className="flex-1 rounded-xl border border-[#DFE2EE] bg-[#F8F9FD] px-3 py-2 text-xs"
+                className="neu-inset-3d flex-1 rounded-xl px-3 py-2 text-xs focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
               />
               <button
                 type="submit"
-                className="inline-flex items-center gap-1 rounded-full bg-[#181B2C] px-4 py-2 text-xs font-semibold text-white hover:bg-[#2B304D]"
+                className="btn-blue-3d inline-flex items-center gap-1 rounded-full px-4 py-2 text-xs font-semibold text-white cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Simpan</span>
