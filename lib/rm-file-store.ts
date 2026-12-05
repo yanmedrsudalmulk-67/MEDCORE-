@@ -20,7 +20,7 @@ export function resolveAppRoot(cwd: string = process.cwd()): string {
     path.basename(cwd) === 'standalone' &&
     path.basename(path.dirname(cwd)) === '.next'
   ) {
-    return path.resolve(cwd, '..', '..');
+    return path.dirname(path.dirname(cwd));
   }
   return cwd;
 }
@@ -58,15 +58,36 @@ const LEGACY_DOCTOR_REMAP: Record<string, string> = {
   'doc-hendra': 'doc-haris',
 };
 
+function ensureUsmanIsolasiWard(state: MedikaStoreState): MedikaStoreState {
+  const hasUsman = state.wards.some((w) => w.id === 'ranap-usman');
+  const hasUsmanIsolasi = state.wards.some((w) => w.id === 'ranap-usman-isolasi');
+  if (!hasUsman || hasUsmanIsolasi) {
+    return state;
+  }
+  const isolasiWard = {
+    id: 'ranap-usman-isolasi',
+    nama: 'Ranap Usman Isolasi',
+    kelas: 'Non Kelas · Isolasi',
+    jumlahTT: 8,
+  };
+  const nextWards = [...state.wards];
+  const usmanIdx = nextWards.findIndex((w) => w.id === 'ranap-usman');
+  nextWards.splice(usmanIdx + 1, 0, isolasiWard);
+  return {
+    ...state,
+    wards: nextWards,
+  };
+}
+
 function migrateLegacyMasters(state: MedikaStoreState): MedikaStoreState {
   const hasLegacyWards = state.wards.some((w) => w.id in LEGACY_WARD_REMAP);
   const hasLegacyDoctors = state.doctors.some((d) => d.id in LEGACY_DOCTOR_REMAP);
 
   if (!hasLegacyWards && !hasLegacyDoctors) {
-    return state;
+    return ensureUsmanIsolasiWard(state);
   }
 
-  return {
+  return ensureUsmanIsolasiWard({
     ...state,
     wards: hasLegacyWards ? INITIAL_MEDIKA_STATE.wards : state.wards,
     doctors: hasLegacyDoctors ? INITIAL_MEDIKA_STATE.doctors : state.doctors,
@@ -81,7 +102,7 @@ function migrateLegacyMasters(state: MedikaStoreState): MedikaStoreState {
           ...c,
           ruangId: LEGACY_WARD_REMAP[c.ruangId] ?? c.ruangId,
         })),
-  };
+  });
 }
 
 /**
@@ -110,6 +131,13 @@ export function normalizeStoreState(raw: unknown): MedikaStoreState | null {
     expeditionRows: Array.isArray(obj.expeditionRows)
       ? obj.expeditionRows
       : INITIAL_MEDIKA_STATE.expeditionRows,
+    visitReports:
+      obj.visitReports &&
+      typeof obj.visitReports === 'object' &&
+      Array.isArray(obj.visitReports.kunjunganRows) &&
+      Array.isArray(obj.visitReports.kotaLuarKotaRows)
+        ? obj.visitReports
+        : INITIAL_MEDIKA_STATE.visitReports,
     wards: obj.wards,
     doctors: Array.isArray(obj.doctors)
       ? obj.doctors

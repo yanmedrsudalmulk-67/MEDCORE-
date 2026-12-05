@@ -458,7 +458,7 @@ export default function StatisticsView({
                   className="neu-subcard-3d flex items-center justify-between gap-3 rounded-2xl p-3.5"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="relative h-10 w-10 overflow-hidden rounded-full bg-[#ECEEF6] shrink-0">
+                    <div className="relative h-10 w-10 overflow-hidden rounded-full bg-[#EAEAEA] shrink-0">
                       {avatarKey && (
                         <Image
                           src={AVATAR_IMAGES[avatarKey]}
@@ -466,7 +466,7 @@ export default function StatisticsView({
                           fill
                           sizes="40px"
                           referrerPolicy="no-referrer"
-                          className="object-cover"
+                          className="object-cover object-top"
                         />
                       )}
                     </div>

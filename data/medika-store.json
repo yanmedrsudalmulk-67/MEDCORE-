@@ -32,14 +32,14 @@
           "id": "cppt_ttd",
           "label": "CPPT & TTD DPJP",
           "category": "Medis",
-          "completed": false,
+          "completed": true,
           "required": true
         },
         {
           "id": "informed_consent",
           "label": "Informed Consent",
           "category": "Administrasi",
-          "completed": false,
+          "completed": true,
           "required": true
         },
         {
@@ -57,7 +57,7 @@
           "required": true
         }
       ],
-      "status": "belum_lengkap",
+      "status": "lengkap",
       "petugasAssembling": "Siti Hindun, A.Md.Kes",
       "catatanTambahan": [
         {
@@ -67,7 +67,7 @@
           "createdAt": "2026-12-01 10:15"
         }
       ],
-      "updatedAt": "2026-12-01T10:15:00Z"
+      "updatedAt": "2026-12-04T21:44:17.686Z"
     },
     {
       "id": "rec-1001",
@@ -87,7 +87,7 @@
           "id": "resume_medis",
           "label": "Resume Medis",
           "category": "Medis",
-          "completed": false,
+          "completed": true,
           "required": true
         },
         {
@@ -126,8 +126,8 @@
           "required": true
         }
       ],
-      "status": "belum_lengkap",
-      "petugasAssembling": "Rina Kartika, A.Md.PK",
+      "status": "lengkap",
+      "petugasAssembling": "Siti Hindun, A.Md.Kes",
       "catatanTambahan": [
         {
           "id": "note-2",
@@ -136,7 +136,7 @@
           "createdAt": "2026-12-01 14:20"
         }
       ],
-      "updatedAt": "2026-12-01T14:20:00Z"
+      "updatedAt": "2026-12-04T21:44:20.656Z"
     },
     {
       "id": "rec-1002",
@@ -177,7 +177,7 @@
           "id": "informed_consent",
           "label": "Informed Consent",
           "category": "Administrasi",
-          "completed": true,
+          "completed": false,
           "required": true
         },
         {
@@ -205,7 +205,7 @@
           "createdAt": "2026-12-01 15:45"
         }
       ],
-      "updatedAt": "2026-12-01T15:45:00Z"
+      "updatedAt": "2026-12-04T21:44:26.942Z"
     },
     {
       "id": "rec-1004",
@@ -276,7 +276,7 @@
       "usia": 51,
       "jenisKelamin": "P",
       "ruangId": "ranap-khadijah-dewasa",
-      "dpjpId": "doc-hijrah",
+      "dpjpId": "doc-niko",
       "tglMasuk": "2026-11-22",
       "tglPulang": "2026-11-26",
       "tglKembaliRM": "2026-11-27",
@@ -294,7 +294,7 @@
           "id": "asesmen_awal",
           "label": "Asesmen Awal Medis",
           "category": "Medis",
-          "completed": false,
+          "completed": true,
           "required": true
         },
         {
@@ -326,10 +326,10 @@
           "required": true
         }
       ],
-      "status": "belum_lengkap",
+      "status": "lengkap",
       "petugasAssembling": "Siti Hindun, A.Md.Kes",
       "catatanTambahan": [],
-      "updatedAt": "2026-11-28T09:10:00Z"
+      "updatedAt": "2026-12-04T21:44:12.342Z"
     },
     {
       "id": "rec-1006",
@@ -338,7 +338,7 @@
       "usia": 49,
       "jenisKelamin": "L",
       "ruangId": "ranap-aisyah-dewasa",
-      "dpjpId": "doc-hijrah",
+      "dpjpId": "doc-niko",
       "tglMasuk": "2026-11-18",
       "tglPulang": "2026-11-23",
       "tglKembaliRM": "2026-11-24",
@@ -813,14 +813,28 @@
       "id": "shri-3",
       "tanggal": "2026-12-01",
       "ruangId": "ranap-usman",
-      "pasienAwal": 27,
-      "pasienMasuk": 5,
+      "pasienAwal": 21,
+      "pasienMasuk": 4,
       "pasienPindahan": 0,
       "pasienDipindahkan": 0,
-      "keluarHidup": 4,
+      "keluarHidup": 3,
       "meninggalKurang48": 0,
       "meninggalLebih48": 0,
-      "lamaDirawat": 25,
+      "lamaDirawat": 19,
+      "petugasInput": "Dedi Pratama, S.Tr.RMIK"
+    },
+    {
+      "id": "shri-3-iso",
+      "tanggal": "2026-12-01",
+      "ruangId": "ranap-usman-isolasi",
+      "pasienAwal": 6,
+      "pasienMasuk": 1,
+      "pasienPindahan": 0,
+      "pasienDipindahkan": 0,
+      "keluarHidup": 1,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 0,
+      "lamaDirawat": 6,
       "petugasInput": "Dedi Pratama, S.Tr.RMIK"
     },
     {
@@ -911,14 +925,28 @@
       "id": "shri-9",
       "tanggal": "2026-12-02",
       "ruangId": "ranap-usman",
-      "pasienAwal": 28,
-      "pasienMasuk": 4,
+      "pasienAwal": 22,
+      "pasienMasuk": 3,
       "pasienPindahan": 0,
       "pasienDipindahkan": 1,
-      "keluarHidup": 4,
+      "keluarHidup": 3,
       "meninggalKurang48": 0,
       "meninggalLebih48": 0,
-      "lamaDirawat": 27,
+      "lamaDirawat": 21,
+      "petugasInput": "Siti Hindun, A.Md.Kes"
+    },
+    {
+      "id": "shri-9-iso",
+      "tanggal": "2026-12-02",
+      "ruangId": "ranap-usman-isolasi",
+      "pasienAwal": 6,
+      "pasienMasuk": 1,
+      "pasienPindahan": 0,
+      "pasienDipindahkan": 0,
+      "keluarHidup": 1,
+      "meninggalKurang48": 0,
+      "meninggalLebih48": 0,
+      "lamaDirawat": 6,
       "petugasInput": "Siti Hindun, A.Md.Kes"
     },
     {
@@ -1251,7 +1279,13 @@
       "id": "ranap-usman",
       "nama": "Ranap Usman",
       "kelas": "Kelas III",
-      "jumlahTT": 14
+      "jumlahTT": 8
+    },
+    {
+      "id": "ranap-usman-isolasi",
+      "nama": "Ranap Usman Isolasi",
+      "kelas": "Non Kelas · Isolasi",
+      "jumlahTT": 6
     },
     {
       "id": "ranap-khadijah-dewasa",
@@ -1277,13 +1311,13 @@
       "id": "doc-hijrah",
       "nama": "dr. Hijrah Saputra WR, Sp.PD",
       "spesialisasi": "Penyakit Dalam",
-      "avatarKey": "doctor_hendra"
+      "avatarKey": "doctor_hijrah"
     },
     {
       "id": "doc-niko",
       "nama": "dr. Niko Adhi Husni, Sp.PD., M.Kes., FINASIM",
       "spesialisasi": "Penyakit Dalam",
-      "avatarKey": "doctor_budi"
+      "avatarKey": "doctor_niko"
     },
     {
       "id": "doc-dhyniek",
@@ -1347,6 +1381,97 @@
   ],
   "activeStaffId": "staff-siti",
   "activityLog": [
+    {
+      "id": "act-1796420666942",
+      "timestamp": "2026-12-04 21:44",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Memperbarui ceklis kelengkapan formulir",
+      "target": "RM-482871"
+    },
+    {
+      "id": "act-1796420666462",
+      "timestamp": "2026-12-04 21:44",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Memperbarui ceklis kelengkapan formulir",
+      "target": "RM-482871"
+    },
+    {
+      "id": "act-1796420665542",
+      "timestamp": "2026-12-04 21:44",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Memperbarui ceklis kelengkapan formulir",
+      "target": "RM-482871"
+    },
+    {
+      "id": "act-1796420664526",
+      "timestamp": "2026-12-04 21:44",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Memperbarui ceklis kelengkapan formulir",
+      "target": "RM-482871"
+    },
+    {
+      "id": "act-1796420661376",
+      "timestamp": "2026-12-04 21:44",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Memperbarui ceklis kelengkapan formulir",
+      "target": "RM-482871"
+    },
+    {
+      "id": "act-1796420660656",
+      "timestamp": "2026-12-04 21:44",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Memperbarui ceklis kelengkapan formulir",
+      "target": "RM-482894"
+    },
+    {
+      "id": "act-1796420657686",
+      "timestamp": "2026-12-04 21:44",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Memperbarui ceklis kelengkapan formulir",
+      "target": "RM-482910"
+    },
+    {
+      "id": "act-1796420656246",
+      "timestamp": "2026-12-04 21:44",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Memperbarui ceklis kelengkapan formulir",
+      "target": "RM-482910"
+    },
+    {
+      "id": "act-1796420654863",
+      "timestamp": "2026-12-04 21:44",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Memperbarui ceklis kelengkapan formulir",
+      "target": "RM-482910"
+    },
+    {
+      "id": "act-1796420654022",
+      "timestamp": "2026-12-04 21:44",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Memperbarui ceklis kelengkapan formulir",
+      "target": "RM-482910"
+    },
+    {
+      "id": "act-1796420652342",
+      "timestamp": "2026-12-04 21:44",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Memperbarui ceklis kelengkapan formulir",
+      "target": "RM-482830"
+    },
+    {
+      "id": "act-1796420651718",
+      "timestamp": "2026-12-04 21:44",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Memperbarui ceklis kelengkapan formulir",
+      "target": "RM-482830"
+    },
+    {
+      "id": "act-1796420650760",
+      "timestamp": "2026-12-04 21:44",
+      "actor": "Siti Hindun, A.Md.Kes",
+      "action": "Memperbarui ceklis kelengkapan formulir",
+      "target": "RM-482830"
+    },
     {
       "id": "act-1796305751781",
       "timestamp": "2026-12-03 13:49",

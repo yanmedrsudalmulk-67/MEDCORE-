@@ -2,16 +2,19 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { CheckCircle2, HardDrive, RefreshCw } from 'lucide-react';
+import { CheckCircle2 } from 'lucide-react';
 import { getCensusSheetLabel } from '@/lib/rm-types';
 import type {
   ActiveTab,
+  CityVisitMonthRow,
   DailyCensusEntry,
   DailyCensusSheet,
   DoctorMaster,
   MedicalRecordFile,
   MedikaStoreState,
   OutpatientExpeditionRow,
+  SensusSubTab,
+  VisitReportCountsRow,
   WardMaster,
 } from '@/lib/rm-types';
 import { INITIAL_MEDIKA_STATE } from '@/lib/rm-seed';
@@ -22,22 +25,23 @@ import {
   calculateCensusSheetSummary,
   calculateChecklistSummary,
   calculateHospitalIndicators,
-  calculateOutpatientExpeditionRecap,
   calculateReturnDays,
   deriveRecordStatus,
   isReturnOnTime,
   syncSheetToDailyCensusEntry,
 } from '@/lib/rm-calculations';
 import TopNavHeader from './TopNavHeader';
+import MobileBottomNav from './MobileBottomNav';
 import AssemblingView from './AssemblingView';
 import OverviewView from './OverviewView';
 import CensusView from './CensusView';
+import CensusReportView from './CensusReportView';
 import OutpatientExpeditionView from './OutpatientExpeditionView';
+import VisitReportsView from './VisitReportsView';
 import ReportsView from './ReportsView';
 import RecordFormModal from './RecordFormModal';
 
-const STORAGE_KEY = 'medika_rm_hospital_store_v6';
-type FileSyncStatus = 'loading' | 'saving' | 'saved' | 'error';
+const STORAGE_KEY = 'medika_rm_hospital_store_v7';
 
 // Module-level external store backed by local file API + localStorage cache (React 19 useSyncExternalStore compliant)
 let clientCache: MedikaStoreState | null = null;
@@ -48,6 +52,53 @@ function normalizeStoredJson(saved: string): Partial<MedikaStoreState> {
     .replace(/Siti Nuraini/g, 'Siti Hindun')
     .replace(/Siti Hindun, A\.Md\.PK/g, 'Siti Hindun, A.Md.Kes');
   return JSON.parse(normalizedJson) as Partial<MedikaStoreState>;
+}
+
+function normalizeDoctorAvatars(state: MedikaStoreState): MedikaStoreState {
+  let nextState = state;
+  if (Array.isArray(nextState.doctors)) {
+    let changed = false;
+    const doctors = nextState.doctors.map((doc) => {
+      if (doc.id === 'doc-hijrah' && doc.avatarKey !== 'doctor_hijrah') {
+        changed = true;
+        return { ...doc, avatarKey: 'doctor_hijrah' as const };
+      }
+      if (doc.id === 'doc-niko' && doc.avatarKey !== 'doctor_niko') {
+        changed = true;
+        return { ...doc, avatarKey: 'doctor_niko' as const };
+      }
+      return doc;
+    });
+    if (changed) {
+      nextState = { ...nextState, doctors };
+    }
+  }
+  if (Array.isArray(nextState.wards)) {
+    const hasUsman = nextState.wards.some((w) => w.id === 'ranap-usman');
+    const hasIsolasi = nextState.wards.some((w) => w.id === 'ranap-usman-isolasi');
+    if (hasUsman && !hasIsolasi) {
+      const nextWards = [...nextState.wards];
+      const idx = nextWards.findIndex((w) => w.id === 'ranap-usman');
+      nextWards.splice(idx + 1, 0, {
+        id: 'ranap-usman-isolasi',
+        nama: 'Ranap Usman Isolasi',
+        kelas: 'Non Kelas · Isolasi',
+        jumlahTT: 8,
+      });
+      nextState = { ...nextState, wards: nextWards };
+    }
+  }
+  if (
+    !nextState.visitReports ||
+    !Array.isArray(nextState.visitReports.kunjunganRows) ||
+    !Array.isArray(nextState.visitReports.kotaLuarKotaRows)
+  ) {
+    nextState = {
+      ...nextState,
+      visitReports: INITIAL_MEDIKA_STATE.visitReports,
+    };
+  }
+  return nextState;
 }
 
 function readLocalStorageBackup(): MedikaStoreState | null {
@@ -61,7 +112,7 @@ function readLocalStorageBackup(): MedikaStoreState | null {
       Array.isArray(parsed.census) &&
       Array.isArray(parsed.wards)
     ) {
-      return { ...INITIAL_MEDIKA_STATE, ...parsed };
+      return normalizeDoctorAvatars({ ...INITIAL_MEDIKA_STATE, ...parsed });
     }
   } catch {
     // Ignore malformed localStorage cache
@@ -136,21 +187,17 @@ export default function MedikaApp() {
     getServerStore
   );
   const [activeTab, setActiveTab] = useState<ActiveTab>('ringkasan');
+  const [sensusSubTab, setSensusSubTab] = useState<SensusSubTab>('harian');
   const [isNewRecordOpen, setIsNewRecordOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
-  const [fileSyncStatus, setFileSyncStatus] = useState<FileSyncStatus>('loading');
-  const [storageFilePath, setStorageFilePath] = useState<string>('data/medika-store.json');
 
   const userMutatedBeforeHydrateRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
   const pendingStateRef = useRef<MedikaStoreState | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const latestSaveSeqRef = useRef(0);
 
   const persistStoreToFile = useCallback((stateToSave: MedikaStoreState) => {
-    const seq = ++latestSaveSeqRef.current;
     pendingStateRef.current = null;
-    setFileSyncStatus('saving');
 
     const nextTask = saveQueueRef.current
       .catch(() => {})
@@ -163,22 +210,8 @@ export default function MedikaApp() {
         if (!response.ok) {
           throw new Error(`HTTP ${response.status}`);
         }
-        const result = (await response.json()) as {
-          ok?: boolean;
-          filePath?: string;
-        };
-        if (result.filePath) {
-          setStorageFilePath(result.filePath);
-        }
-        if (seq === latestSaveSeqRef.current && !pendingStateRef.current) {
-          setFileSyncStatus('saved');
-        }
       })
-      .catch(() => {
-        if (seq === latestSaveSeqRef.current) {
-          setFileSyncStatus('error');
-        }
-      });
+      .catch(() => {});
 
     saveQueueRef.current = nextTask;
   }, []);
@@ -202,7 +235,6 @@ export default function MedikaApp() {
       if (options?.immediate) {
         persistStoreToFile(next);
       } else {
-        setFileSyncStatus('saving');
         debounceTimerRef.current = window.setTimeout(() => {
           debounceTimerRef.current = null;
           if (pendingStateRef.current) {
@@ -229,15 +261,11 @@ export default function MedikaApp() {
           state?: MedikaStoreState;
         };
         if (cancelled) return;
-        if (data.filePath) {
-          setStorageFilePath(data.filePath);
-        }
         if (userMutatedBeforeHydrateRef.current) {
           return;
         }
         if (data.fileExists && data.state) {
-          replaceExternalStore(data.state);
-          setFileSyncStatus('saved');
+          replaceExternalStore(normalizeDoctorAvatars(data.state));
         } else {
           // Seed or migrate existing localStorage data into `<app>/data/medika-store.json`
           const initialPayload = readLocalStorageBackup() ?? INITIAL_MEDIKA_STATE;
@@ -245,9 +273,7 @@ export default function MedikaApp() {
           persistStoreToFile(initialPayload);
         }
       } catch {
-        if (!cancelled) {
-          setFileSyncStatus('error');
-        }
+        // Fallback to localStorage/seed if local file store is temporarily unreachable
       }
     }
 
@@ -313,11 +339,6 @@ export default function MedikaApp() {
   const hospitalIndicators = useMemo(
     () => calculateHospitalIndicators(store.census, store.wards),
     [store.census, store.wards]
-  );
-
-  const incompleteBadgeCount = useMemo(
-    () => store.records.filter((r) => r.status !== 'lengkap').length,
-    [store.records]
   );
 
   function showFeedback(msg: string) {
@@ -634,6 +655,42 @@ export default function MedikaApp() {
     showFeedback(`Ruang ${ward.nama} berhasil ditambahkan.`);
   }
 
+  function handleUpdateWard(wardId: string, patch: Partial<WardMaster>) {
+    const target = store.wards.find((w) => w.id === wardId);
+    setStore(
+      (prev) => ({
+        ...prev,
+        wards: prev.wards.map((w) =>
+          w.id === wardId ? { ...w, ...patch } : w
+        ),
+        activityLog: appendActivity(
+          prev,
+          'Memperbarui data ruang perawatan',
+          `${patch.nama ?? target?.nama ?? wardId} (${patch.jumlahTT ?? target?.jumlahTT ?? 0} TT)`
+        ),
+      }),
+      { immediate: true }
+    );
+    showFeedback(`Ruang ${patch.nama ?? target?.nama ?? ''} berhasil diperbarui.`);
+  }
+
+  function handleDeleteWard(wardId: string) {
+    const target = store.wards.find((w) => w.id === wardId);
+    setStore(
+      (prev) => ({
+        ...prev,
+        wards: prev.wards.filter((w) => w.id !== wardId),
+        activityLog: appendActivity(
+          prev,
+          'Menghapus ruang perawatan',
+          target?.nama ?? wardId
+        ),
+      }),
+      { immediate: true }
+    );
+    showFeedback(`Ruang ${target?.nama ?? ''} telah dihapus.`);
+  }
+
   function handleAddDoctor(doctor: DoctorMaster) {
     setStore(
       (prev) => ({
@@ -648,6 +705,42 @@ export default function MedikaApp() {
       { immediate: true }
     );
     showFeedback(`${doctor.nama} berhasil ditambahkan.`);
+  }
+
+  function handleUpdateDoctor(doctorId: string, patch: Partial<DoctorMaster>) {
+    const target = store.doctors.find((d) => d.id === doctorId);
+    setStore(
+      (prev) => ({
+        ...prev,
+        doctors: prev.doctors.map((d) =>
+          d.id === doctorId ? { ...d, ...patch } : d
+        ),
+        activityLog: appendActivity(
+          prev,
+          'Memperbarui data dokter DPJP',
+          patch.nama ?? target?.nama ?? doctorId
+        ),
+      }),
+      { immediate: true }
+    );
+    showFeedback(`Data ${patch.nama ?? target?.nama ?? 'dokter'} berhasil diperbarui.`);
+  }
+
+  function handleDeleteDoctor(doctorId: string) {
+    const target = store.doctors.find((d) => d.id === doctorId);
+    setStore(
+      (prev) => ({
+        ...prev,
+        doctors: prev.doctors.filter((d) => d.id !== doctorId),
+        activityLog: appendActivity(
+          prev,
+          'Menghapus data dokter DPJP',
+          target?.nama ?? doctorId
+        ),
+      }),
+      { immediate: true }
+    );
+    showFeedback(`${target?.nama ?? 'Dokter'} telah dihapus.`);
   }
 
   function exportAssemblingCsv() {
@@ -898,74 +991,6 @@ export default function MedikaApp() {
     showFeedback('Rekap Mutu per Bangsal (.csv) berhasil diunduh.');
   }
 
-  function exportExpeditionCsv(
-    targetRows?: OutpatientExpeditionRow[],
-    selectedDate?: string
-  ) {
-    const list = targetRows ?? store.expeditionRows;
-    const headers = [
-      'NO',
-      'TANGGAL',
-      'NAMA POLI',
-      'NO. RM',
-      'NAMA PASIEN',
-      'JAMINAN',
-      'JAM PENYEDIAAN RM',
-      'KETERANGAN',
-      'PENGEMBALIAN',
-      'PETUGAS',
-    ];
-    const recap = calculateOutpatientExpeditionRecap(list);
-    const rows: (string | number)[][] = [
-      ...list.map((r, idx) => [
-        idx + 1,
-        r.tanggal,
-        r.namaPoli || '-',
-        r.noRM,
-        r.namaPasien,
-        r.jaminan || '-',
-        r.jamPenyediaanRM || '-',
-        r.keterangan || '-',
-        r.pengembalian ? 'Sudah Kembali' : 'Belum Kembali',
-        r.petugasInput,
-      ]),
-      ['', '', '', '', '', '', '', '', '', ''],
-      ['REKAP', 'NAMA POLI', 'JUMLAH', 'STATUS', 'KEMBALI', 'BELUM KEMBALI', '', '', '', ''],
-      ...recap.items.map((item) => [
-        'REKAP',
-        item.namaPoli,
-        item.jumlah,
-        'Kembali',
-        item.kembali,
-        item.belumKembali,
-        '',
-        '',
-        '',
-        '',
-      ]),
-      [
-        'TOTAL',
-        'TOTAL KESELURUHAN',
-        recap.totalJumlah,
-        'Kembali',
-        recap.totalKembali,
-        recap.totalBelumKembali,
-        '',
-        '',
-        '',
-        '',
-      ],
-    ];
-    const csv = buildCsvContent(headers, rows);
-    const stamp = selectedDate ?? new Date().toISOString().slice(0, 10);
-    triggerDownload(
-      `ekspedisi-rawat-jalan-${stamp}.csv`,
-      csv,
-      'text/csv;charset=utf-8'
-    );
-    showFeedback('Rekap Ekspedisi Rawat Jalan (.csv) berhasil diunduh.');
-  }
-
   function handleExportJsonBackup() {
     triggerDownload(
       `backup-medika-rm-${new Date().toISOString().slice(0, 10)}.json`,
@@ -985,18 +1010,79 @@ export default function MedikaApp() {
     showFeedback('Data dikembalikan ke data awal RS di file lokal.');
   }
 
+  function handleUpdateKunjunganRow(
+    rowId: string,
+    patch: Partial<VisitReportCountsRow>
+  ) {
+    setStore((prev) => ({
+      ...prev,
+      visitReports: {
+        ...prev.visitReports,
+        kunjunganRows: prev.visitReports.kunjunganRows.map((row) =>
+          row.id === rowId ? { ...row, ...patch } : row
+        ),
+      },
+    }));
+  }
+
+  function handleUpdateKunjunganBulanLabel(nextLabel: string) {
+    setStore(
+      (prev) => ({
+        ...prev,
+        visitReports: {
+          ...prev.visitReports,
+          kunjunganBulanLabel: nextLabel,
+        },
+      }),
+      { immediate: true }
+    );
+  }
+
+  function handleUpdateCityVisitRow(
+    rowId: string,
+    patch: Partial<CityVisitMonthRow>
+  ) {
+    setStore((prev) => ({
+      ...prev,
+      visitReports: {
+        ...prev.visitReports,
+        kotaLuarKotaRows: prev.visitReports.kotaLuarKotaRows.map((row) =>
+          row.id === rowId ? { ...row, ...patch } : row
+        ),
+      },
+    }));
+  }
+
+  function handleUpdateCityVisitYear(nextYear: number) {
+    setStore(
+      (prev) => ({
+        ...prev,
+        visitReports: {
+          ...prev.visitReports,
+          kotaLuarKotaYear: nextYear,
+        },
+      }),
+      { immediate: true }
+    );
+  }
+
   return (
-    <div className="min-h-screen px-2.5 py-3 sm:px-5 sm:py-5">
+    <div className="min-h-screen overflow-x-clip px-2 pt-2 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:px-4 sm:pt-4 lg:px-5 lg:py-5">
       <div
-        className={`neu-shell-3d mx-auto rounded-[32px] transition-[max-width] duration-200 ${
-          activeTab === 'sensus'
-            ? 'max-w-[1560px] p-4 sm:p-5'
-            : 'max-w-[1380px] p-5 sm:p-7'
+        className={`neu-shell-3d mx-auto rounded-[24px] sm:rounded-[30px] lg:rounded-[32px] p-3.5 sm:p-6 lg:p-7 transition-[max-width] duration-200 ${
+          activeTab === 'sensus' || activeTab === 'laporan'
+            ? 'max-w-[1560px]'
+            : 'max-w-[1380px]'
         }`}
       >
         <TopNavHeader
           activeTab={activeTab}
           onSelectTab={setActiveTab}
+          sensusSubTab={sensusSubTab}
+          onSelectSensusSubTab={(sub) => {
+            setActiveTab('sensus');
+            setSensusSubTab(sub);
+          }}
           staff={store.staff}
           activeStaff={activeStaff}
           onSelectStaff={(staffId) => {
@@ -1006,13 +1092,12 @@ export default function MedikaApp() {
             const next = store.staff.find((s) => s.id === staffId);
             if (next) showFeedback(`Petugas aktif diganti ke ${next.nama}.`);
           }}
-          incompleteBadgeCount={incompleteBadgeCount}
         />
 
-        <main className="mt-6">
+        <main className="mt-4 sm:mt-6">
           <AnimatePresence mode="wait">
             <motion.div
-              key={activeTab}
+              key={activeTab === 'sensus' ? `sensus-${sensusSubTab}` : activeTab}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
@@ -1021,11 +1106,10 @@ export default function MedikaApp() {
               {activeTab === 'ringkasan' && (
                 <OverviewView
                   records={store.records}
+                  census={store.census}
                   wards={store.wards}
-                  indicators={hospitalIndicators}
                   activityLog={store.activityLog}
                   onNavigateTab={setActiveTab}
-                  onOpenNewRecord={() => setIsNewRecordOpen(true)}
                 />
               )}
 
@@ -1045,12 +1129,20 @@ export default function MedikaApp() {
                 />
               )}
 
-              {activeTab === 'sensus' && (
+              {activeTab === 'sensus' && sensusSubTab === 'harian' && (
                 <CensusView
                   censusSheets={store.censusSheets}
                   wards={store.wards}
                   activeStaffName={activeStaff.nama}
                   onSaveSheet={handleSaveCensusSheet}
+                />
+              )}
+
+              {activeTab === 'sensus' && sensusSubTab === 'laporan' && (
+                <CensusReportView
+                  census={store.census}
+                  censusSheets={store.censusSheets}
+                  wards={store.wards}
                 />
               )}
 
@@ -1061,11 +1153,24 @@ export default function MedikaApp() {
                   onAddRow={handleAddExpeditionRow}
                   onUpdateRow={handleUpdateExpeditionRow}
                   onDeleteRow={handleDeleteExpeditionRow}
-                  onExportExpeditionCsv={exportExpeditionCsv}
                 />
               )}
 
               {activeTab === 'laporan' && (
+                <VisitReportsView
+                  data={store.visitReports}
+                  onUpdateKunjunganRow={handleUpdateKunjunganRow}
+                  onUpdateKunjunganBulanLabel={handleUpdateKunjunganBulanLabel}
+                  onUpdateCityVisitRow={handleUpdateCityVisitRow}
+                  onUpdateCityVisitYear={handleUpdateCityVisitYear}
+                  onExportCsv={(filename, content, feedback) => {
+                    triggerDownload(filename, content, 'text/csv;charset=utf-8');
+                    showFeedback(feedback);
+                  }}
+                />
+              )}
+
+              {activeTab === 'pengaturan' && (
                 <ReportsView
                   wards={store.wards}
                   doctors={store.doctors}
@@ -1076,7 +1181,11 @@ export default function MedikaApp() {
                   onExportWardQualityCsv={exportWardQualityCsv}
                   onUpdateWardBeds={handleUpdateWardBeds}
                   onAddWard={handleAddWard}
+                  onUpdateWard={handleUpdateWard}
+                  onDeleteWard={handleDeleteWard}
                   onAddDoctor={handleAddDoctor}
+                  onUpdateDoctor={handleUpdateDoctor}
+                  onDeleteDoctor={handleDeleteDoctor}
                   onExportJsonBackup={handleExportJsonBackup}
                   onImportJsonBackup={handleImportJsonBackup}
                   onResetDemoData={handleResetDemoData}
@@ -1085,50 +1194,18 @@ export default function MedikaApp() {
             </motion.div>
           </AnimatePresence>
         </main>
-
-        {/* Local File Storage Indicator Bar */}
-        <footer className="no-print mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-[#D9D9D9] pt-4 text-[11px] text-[#5C647D]">
-          <div className="flex items-center gap-2 min-w-0">
-            <HardDrive className="h-3.5 w-3.5 text-[#0F4ABE] shrink-0" aria-hidden="true" />
-            <span className="font-semibold text-[#0A1638] shrink-0">
-              Penyimpanan Lokal:
-            </span>
-            <code
-              title={storageFilePath}
-              className="truncate rounded-md bg-white border border-[#D9DCE3] px-2 py-0.5 font-mono text-[10px] text-[#0F4ABE] shadow-2xs"
-            >
-              {storageFilePath}
-            </code>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            {fileSyncStatus === 'loading' && (
-              <span className="neu-pill-3d rounded-full px-2.5 py-0.5 font-medium text-[#5C647D]">
-                Memuat data file...
-              </span>
-            )}
-            {fileSyncStatus === 'saving' && (
-              <span className="rounded-full bg-[#E8EEFF] px-2.5 py-0.5 font-medium text-[#0F4ABE]">
-                Menyimpan ke file...
-              </span>
-            )}
-            {fileSyncStatus === 'saved' && (
-              <span className="rounded-full bg-[#EAF8EF] px-2.5 py-0.5 font-medium text-[#15803D]">
-                Tersimpan otomatis di komputer
-              </span>
-            )}
-            {fileSyncStatus === 'error' && (
-              <button
-                type="button"
-                onClick={() => persistStoreToFile(readClientStore())}
-                className="inline-flex items-center gap-1 rounded-full bg-[#FFF0F0] px-2.5 py-0.5 font-semibold text-[#D9383A] hover:bg-[#FFE2E2] transition-colors"
-              >
-                <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                <span>Gagal simpan · Coba lagi</span>
-              </button>
-            )}
-          </div>
-        </footer>
       </div>
+
+      {/* Fixed Bottom Navigation Bar for Mobile & Portrait Tablet (< lg) */}
+      <MobileBottomNav
+        activeTab={activeTab}
+        onSelectTab={setActiveTab}
+        sensusSubTab={sensusSubTab}
+        onSelectSensusSubTab={(sub) => {
+          setActiveTab('sensus');
+          setSensusSubTab(sub);
+        }}
+      />
 
       {/* Input Berkas RM Modal */}
       <RecordFormModal
@@ -1145,10 +1222,10 @@ export default function MedikaApp() {
         <div
           role="status"
           aria-live="polite"
-          className="no-print btn-blue-3d fixed bottom-5 right-5 z-50 flex items-center gap-2.5 rounded-full px-4 py-2.5 text-xs font-semibold text-white"
+          className="no-print btn-blue-3d fixed bottom-24 left-1/2 -translate-x-1/2 lg:bottom-5 lg:left-auto lg:right-5 lg:translate-x-0 z-50 flex max-w-[calc(100vw-2rem)] items-center gap-2.5 rounded-full px-4 py-2.5 text-xs font-semibold text-white"
         >
           <CheckCircle2 className="h-4 w-4 text-white shrink-0" aria-hidden="true" />
-          <span>{toastMessage}</span>
+          <span className="truncate">{toastMessage}</span>
         </div>
       )}
     </div>

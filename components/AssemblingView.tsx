@@ -4,7 +4,6 @@ import React, { useMemo, useState } from 'react';
 import Image from 'next/image';
 import {
   AlertCircle,
-  ArrowLeft,
   ArrowUpRight,
   BedDouble,
   Calendar,
@@ -200,40 +199,30 @@ export default function AssemblingView({
   return (
     <div className="space-y-6">
       {/* Row 1: Page Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div className="flex items-start gap-3.5">
-          <button
-            type="button"
-            onClick={() => onNavigateTab('ringkasan')}
-            aria-label="Kembali ke Dashboard Unit RM"
-            className="neu-pill-3d mt-0.5 flex h-10 w-10 items-center justify-center rounded-full text-[#0A1638] hover:text-[#0F4ABE] shrink-0 cursor-pointer"
-          >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          </button>
-          <div>
-            <h1 className="font-heading text-2xl sm:text-[28px] font-bold tracking-tight text-[#0F4ABE] leading-tight text-balance">
-              Assembling &amp; KLPCM
-            </h1>
-            <p className="mt-1 text-sm text-[#5C647D]">
-              Pantau kelengkapan formulir rekam medis, ketepatan pengembalian 2×24 jam, dan tindak lanjut DPJP.
-            </p>
-          </div>
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3.5 sm:gap-4">
+        <div>
+          <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-[#0F4ABE] leading-tight text-balance">
+            Assembling &amp; KLPCM
+          </h1>
+          <p className="mt-1 text-xs sm:text-sm text-[#5C647D]">
+            Pantau kelengkapan formulir rekam medis, ketepatan pengembalian 2×24 jam, dan tindak lanjut DPJP.
+          </p>
         </div>
 
-        <div className="no-print flex items-center gap-2.5 shrink-0">
+        <div className="no-print flex items-center gap-2.5 w-full sm:w-auto shrink-0">
           <button
             type="button"
             onClick={resetAllFilters}
             aria-label="Reset semua filter"
             title="Reset filter"
-            className="neu-pill-3d flex h-11 w-11 items-center justify-center rounded-full text-[#0A1638] hover:text-[#0F4ABE] cursor-pointer"
+            className="neu-pill-3d flex h-11 w-11 items-center justify-center rounded-full text-[#0A1638] hover:text-[#0F4ABE] shrink-0 cursor-pointer"
           >
             <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
           </button>
           <button
             type="button"
             onClick={onOpenNewModal}
-            className="btn-blue-3d inline-flex items-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4ABE] focus-visible:ring-offset-2"
+            className="btn-blue-3d flex-1 sm:flex-initial inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4ABE] focus-visible:ring-offset-2"
           >
             <Plus className="h-4 w-4 text-white" aria-hidden="true" />
             <span>Input Berkas RM</span>
@@ -470,22 +459,34 @@ export default function AssemblingView({
       {/* Row 3: Clean Inline 3D Pill Filter Bar */}
       <section
         aria-label="Filter berkas rekam medis"
-        className="no-print flex flex-wrap items-center gap-3"
+        className="no-print grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3"
       >
-        <div className="flex items-center gap-2 pr-1">
-          <span className="text-xs font-semibold text-[#0A1638] whitespace-nowrap">
-            Filter aktif
-          </span>
-          <span className="btn-blue-3d flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-[11px] font-bold text-white tabular-nums">
-            {activeFilterCount}
-          </span>
+        <div className="col-span-2 sm:col-span-1 flex items-center justify-between sm:justify-start gap-2 pr-1">
+          <div className="flex items-center gap-2">
+            <span className="text-xs font-semibold text-[#0A1638] whitespace-nowrap">
+              Filter aktif
+            </span>
+            <span className="btn-blue-3d flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-[11px] font-bold text-white tabular-nums">
+              {activeFilterCount}
+            </span>
+          </div>
+          {activeFilterCount > 0 && (
+            <button
+              type="button"
+              onClick={resetAllFilters}
+              className="sm:hidden neu-pill-3d inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold text-[#0F4ABE] whitespace-nowrap cursor-pointer"
+            >
+              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+              <span>Reset</span>
+            </button>
+          )}
         </div>
 
         <select
           aria-label="Filter ruang perawatan"
           value={selectedWard}
           onChange={(e) => setSelectedWard(e.target.value)}
-          className="neu-pill-3d rounded-full px-4 py-2 text-xs font-medium text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
+          className="neu-pill-3d w-full sm:w-auto rounded-full px-3.5 sm:px-4 py-2 text-xs font-medium text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
         >
           <option value="all">Semua Ruang Rawat</option>
           {wards.map((w) => (
@@ -499,7 +500,7 @@ export default function AssemblingView({
           aria-label="Filter status kelengkapan"
           value={selectedStatus}
           onChange={(e) => setSelectedStatus(e.target.value)}
-          className="neu-pill-3d rounded-full px-4 py-2 text-xs font-medium text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
+          className="neu-pill-3d w-full sm:w-auto rounded-full px-3.5 sm:px-4 py-2 text-xs font-medium text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
         >
           <option value="all">Semua Status</option>
           <option value="belum_lengkap">Belum Lengkap</option>
@@ -511,14 +512,14 @@ export default function AssemblingView({
           aria-label="Filter ketepatan waktu kembali"
           value={selectedTimeliness}
           onChange={(e) => setSelectedTimeliness(e.target.value)}
-          className="neu-pill-3d rounded-full px-4 py-2 text-xs font-medium text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
+          className="neu-pill-3d col-span-2 sm:col-span-1 w-full sm:w-auto rounded-full px-3.5 sm:px-4 py-2 text-xs font-medium text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
         >
           <option value="all">Semua Ketepatan</option>
           <option value="ontime">Tepat Waktu (≤ 2 hari)</option>
           <option value="late">Terlambat (&gt; 2 hari)</option>
         </select>
 
-        <div className="relative flex-1 min-w-[200px]">
+        <div className="relative col-span-2 sm:flex-1 sm:min-w-[200px]">
           <input
             type="search"
             aria-label="Cari No. RM, nama pasien, atau kode ICD-10"
@@ -537,7 +538,7 @@ export default function AssemblingView({
           <button
             type="button"
             onClick={resetAllFilters}
-            className="neu-pill-3d inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-[#0F4ABE] whitespace-nowrap cursor-pointer"
+            className="hidden sm:inline-flex neu-pill-3d items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-[#0F4ABE] whitespace-nowrap cursor-pointer"
           >
             <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Reset</span>
@@ -548,9 +549,9 @@ export default function AssemblingView({
       {/* Row 4: Solid Image-2 Cobalt Blue 3D Workbench with Seamless S-Curve Shell Notched Center Tabs */}
       <section
         aria-label="Meja kerja audit kelengkapan berkas rekam medis"
-        className="card-blue-3d relative rounded-[28px] px-5 pb-6 pt-0 text-white"
+        className="card-blue-3d relative rounded-[24px] sm:rounded-[28px] px-3.5 sm:px-5 pb-5 sm:pb-6 pt-0 text-white"
       >
-        {/* Top bar with seamless S-curve cutout matching .neu-shell-3d (#F1F2F5) */}
+        {/* Top bar with seamless S-curve cutout matching .neu-shell-3d (#EAEAEA) */}
         <div className="relative flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-5 pt-4 lg:pt-0">
           {/* Left Header */}
           <div className="lg:pt-5">
@@ -568,7 +569,7 @@ export default function AssemblingView({
             </p>
           </div>
 
-          {/* Center Smooth S-Curve Notched Cutout Island matching #F1F2F5 shell */}
+          {/* Center Smooth S-Curve Notched Cutout Island matching #EAEAEA shell */}
           <div className="relative mx-auto flex items-start justify-center self-center lg:self-start -mt-[2px]">
             {/* Left continuous S-curve shoulder */}
             <svg
@@ -577,7 +578,7 @@ export default function AssemblingView({
               viewBox="0 0 36 48"
               fill="none"
               aria-hidden="true"
-              className="hidden sm:block -mr-px shrink-0 text-[#F1F2F5]"
+              className="hidden sm:block -mr-px shrink-0 text-[#EAEAEA]"
             >
               <path
                 d="M 0 0 L 36 0 L 36 48 C 14 48 22 0 0 0 Z"
@@ -585,11 +586,11 @@ export default function AssemblingView({
               />
             </svg>
 
-            {/* Main pearl-cream notched tray */}
+            {/* Main neutral-gray notched tray */}
             <div
               role="tablist"
               aria-label="Tab status berkas assembling"
-              className="flex h-auto sm:h-[48px] flex-wrap sm:flex-nowrap items-center gap-2 rounded-2xl sm:rounded-none bg-[#F1F2F5] px-2 py-1.5 sm:py-0 text-[#0A1638]"
+              className="flex h-auto sm:h-[48px] flex-wrap justify-center sm:flex-nowrap items-center gap-1.5 sm:gap-2 rounded-2xl sm:rounded-none bg-[#EAEAEA] px-2 py-1.5 sm:py-0 text-[#0A1638]"
             >
               {(
                 [
@@ -610,7 +611,7 @@ export default function AssemblingView({
                     role="tab"
                     aria-selected={active}
                     onClick={() => setWorkbenchTab(tab.id)}
-                    className={`inline-flex h-[34px] items-center gap-2.5 rounded-full px-4 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4ABE] ${
+                    className={`inline-flex h-[34px] items-center gap-1.5 sm:gap-2.5 rounded-full px-3 sm:px-4 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4ABE] ${
                       active
                         ? 'btn-blue-3d text-white'
                         : 'neu-pill-3d text-[#0A1638] hover:text-[#0F4ABE]'
@@ -631,6 +632,28 @@ export default function AssemblingView({
                   </button>
                 );
               })}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={workbenchTab === 'lengkap'}
+                onClick={() => setWorkbenchTab('lengkap')}
+                className={`lg:hidden inline-flex h-[34px] items-center gap-1.5 rounded-full px-3 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4ABE] ${
+                  workbenchTab === 'lengkap'
+                    ? 'btn-blue-3d text-white'
+                    : 'neu-pill-3d text-[#0A1638] hover:text-[#0F4ABE]'
+                }`}
+              >
+                <span>Lengkap</span>
+                <span
+                  className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold tabular-nums ${
+                    workbenchTab === 'lengkap'
+                      ? 'bg-white text-[#0F4ABE]'
+                      : 'bg-[#E6EEFF] text-[#0F4ABE]'
+                  }`}
+                >
+                  {kpis.completeCount}
+                </span>
+              </button>
             </div>
 
             {/* Right continuous S-curve shoulder */}
@@ -640,7 +663,7 @@ export default function AssemblingView({
               viewBox="0 0 36 48"
               fill="none"
               aria-hidden="true"
-              className="hidden sm:block -ml-px shrink-0 text-[#F1F2F5]"
+              className="hidden sm:block -ml-px shrink-0 text-[#EAEAEA]"
             >
               <path
                 d="M 36 0 L 0 0 L 0 48 C 22 48 14 0 36 0 Z"
@@ -659,10 +682,8 @@ export default function AssemblingView({
                 )
               }
               aria-pressed={workbenchTab === 'lengkap'}
-              className={`rounded-full px-3.5 py-1.5 text-[11px] font-semibold transition-all whitespace-nowrap cursor-pointer ${
-                workbenchTab === 'lengkap'
-                  ? 'neu-pill-3d text-[#0F4ABE] font-bold'
-                  : 'water-glass-pill text-white hover:bg-white/30'
+              className={`btn-orange-on-blue rounded-full px-3.5 py-1.5 text-[11px] font-extrabold text-[#0A1638] whitespace-nowrap cursor-pointer ${
+                workbenchTab === 'lengkap' ? 'ring-2 ring-white' : ''
               }`}
             >
               Lengkap ({kpis.completeCount})
@@ -672,7 +693,7 @@ export default function AssemblingView({
               onClick={() => window.print()}
               aria-label="Cetak daftar antrean assembling"
               title="Cetak daftar"
-              className="water-glass-pill flex h-9 w-9 items-center justify-center rounded-full text-white hover:bg-white/30 transition-colors cursor-pointer"
+              className="btn-orange-on-blue flex h-9 w-9 items-center justify-center rounded-full text-[#0A1638] cursor-pointer"
             >
               <Printer className="h-4 w-4" aria-hidden="true" />
             </button>
@@ -692,14 +713,14 @@ export default function AssemblingView({
               <button
                 type="button"
                 onClick={resetAllFilters}
-                className="water-glass-pill rounded-full px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                className="btn-orange-on-blue rounded-full px-4 py-2 text-xs font-extrabold text-[#0A1638] cursor-pointer"
               >
                 Tampilkan Semua Berkas
               </button>
               <button
                 type="button"
                 onClick={onOpenNewModal}
-                className="neu-pill-3d rounded-full px-4 py-2 text-xs font-bold text-[#0F4ABE] cursor-pointer"
+                className="btn-orange-on-blue rounded-full px-4 py-2 text-xs font-extrabold text-[#0A1638] cursor-pointer"
               >
                 + Input Berkas RM
               </button>
@@ -732,7 +753,7 @@ export default function AssemblingView({
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="relative h-10 w-10 overflow-hidden rounded-full bg-white/20 shrink-0 ring-2 ring-white/30">
+                      <div className="relative h-10 w-10 overflow-hidden rounded-full bg-[#EAEAEA] shrink-0 ring-2 ring-white/30">
                         {doc && (
                           <Image
                             src={AVATAR_IMAGES[doc.avatarKey]}
@@ -740,7 +761,7 @@ export default function AssemblingView({
                             fill
                             sizes="40px"
                             referrerPolicy="no-referrer"
-                            className="object-cover"
+                            className="object-cover object-top"
                           />
                         )}
                       </div>
@@ -855,7 +876,7 @@ export default function AssemblingView({
                         Dokter DPJP
                       </p>
                       <div className="mt-1.5 flex items-center gap-2.5">
-                        <div className="relative h-10 w-10 overflow-hidden rounded-full bg-[#ECEFF4] shrink-0 ring-2 ring-[#0F4ABE]/20">
+                        <div className="relative h-10 w-10 overflow-hidden rounded-full bg-[#EAEAEA] shrink-0 ring-2 ring-[#0F4ABE]/20">
                           {doc && (
                             <Image
                               src={AVATAR_IMAGES[doc.avatarKey]}
@@ -863,7 +884,7 @@ export default function AssemblingView({
                               fill
                               sizes="40px"
                               referrerPolicy="no-referrer"
-                              className="object-cover"
+                              className="object-cover object-top"
                             />
                           )}
                         </div>
@@ -890,7 +911,7 @@ export default function AssemblingView({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-2 xl:grid-cols-3 gap-2.5 sm:gap-3">
                       {selectedRecord.checklist.map((item) => (
                         <button
                           key={item.id}
@@ -899,7 +920,7 @@ export default function AssemblingView({
                             onToggleChecklistItem(selectedRecord.id, item.id)
                           }
                           aria-pressed={item.completed}
-                          className={`group flex flex-col justify-between rounded-2xl p-3.5 text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4ABE] ${
+                          className={`group flex flex-col justify-between rounded-2xl p-3 sm:p-3.5 text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4ABE] ${
                             item.completed
                               ? 'neu-subcard-3d hover:-translate-y-0.5'
                               : 'bg-gradient-to-b from-[#FFFDF7] to-[#FEF3C7]/70 border border-[#F59E0B]/45 shadow-[inset_0_2px_2px_rgba(255,255,255,0.9),0_8px_16px_-6px_rgba(217,119,6,0.22)] hover:-translate-y-0.5'
@@ -1008,17 +1029,17 @@ export default function AssemblingView({
                       </div>
                     </div>
 
-                    <div className="no-print flex items-center gap-2.5">
+                    <div className="no-print flex w-full sm:w-auto items-center gap-2.5">
                       {selectedRecord.status !== 'lengkap' && (
                         <button
                           type="button"
                           onClick={() => onSendToDpjp(selectedRecord.id)}
                           aria-label={`Kembalikan berkas ${selectedRecord.noRM} ke DPJP`}
                           title="Kembalikan ke DPJP untuk dilengkapi"
-                          className="neu-pill-3d inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-[#0A1638] hover:text-[#0F4ABE] whitespace-nowrap cursor-pointer"
+                          className="neu-pill-3d flex-1 sm:flex-initial inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-[#0A1638] hover:text-[#0F4ABE] whitespace-nowrap cursor-pointer"
                         >
                           <Send className="h-3.5 w-3.5 text-[#0F4ABE]" aria-hidden="true" />
-                          <span className="hidden sm:inline">Ke DPJP</span>
+                          <span>Ke DPJP</span>
                         </button>
                       )}
 
@@ -1026,7 +1047,7 @@ export default function AssemblingView({
                         <button
                           type="button"
                           onClick={() => onMarkAllComplete(selectedRecord.id)}
-                          className="btn-blue-3d rounded-full px-5 py-2.5 text-xs font-bold text-white whitespace-nowrap cursor-pointer"
+                          className="btn-blue-3d flex-1 sm:flex-initial inline-flex min-h-[40px] items-center justify-center rounded-full px-5 py-2.5 text-xs font-bold text-white whitespace-nowrap cursor-pointer"
                         >
                           Tandai Lengkap
                         </button>
@@ -1034,7 +1055,7 @@ export default function AssemblingView({
                         <button
                           type="button"
                           onClick={() => onReopenRecord(selectedRecord.id)}
-                          className="neu-pill-3d rounded-full px-5 py-2.5 text-xs font-semibold text-[#0F4ABE] whitespace-nowrap cursor-pointer"
+                          className="neu-pill-3d w-full sm:w-auto inline-flex min-h-[40px] items-center justify-center rounded-full px-5 py-2.5 text-xs font-semibold text-[#0F4ABE] whitespace-nowrap cursor-pointer"
                         >
                           Buka Revisi
                         </button>

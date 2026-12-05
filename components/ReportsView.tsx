@@ -1,16 +1,17 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
+import Image from 'next/image';
 import {
   Building2,
-  Download,
-  FileSpreadsheet,
+  Check,
+  Pencil,
   Plus,
-  Printer,
-  RotateCcw,
-  Upload,
+  Trash2,
   UserPlus,
+  X,
 } from 'lucide-react';
+import { AVATAR_IMAGES } from '@/lib/rm-assets';
 import type {
   AvatarKey,
   DoctorMaster,
@@ -21,47 +22,126 @@ import type {
 interface ReportsViewProps {
   wards: WardMaster[];
   doctors: DoctorMaster[];
-  totalRecords: number;
-  totalCensusRows: number;
-  onExportAssemblingCsv: () => void;
-  onExportCensusCsv: () => void;
-  onExportWardQualityCsv: () => void;
+  totalRecords?: number;
+  totalCensusRows?: number;
+  onExportAssemblingCsv?: () => void;
+  onExportCensusCsv?: () => void;
+  onExportWardQualityCsv?: () => void;
   onUpdateWardBeds: (wardId: string, beds: number) => void;
   onAddWard: (ward: WardMaster) => void;
+  onUpdateWard?: (wardId: string, patch: Partial<WardMaster>) => void;
+  onDeleteWard?: (wardId: string) => void;
   onAddDoctor: (doctor: DoctorMaster) => void;
-  onExportJsonBackup: () => void;
-  onImportJsonBackup: (parsed: MedikaStoreState) => void;
-  onResetDemoData: () => void;
+  onUpdateDoctor?: (doctorId: string, patch: Partial<DoctorMaster>) => void;
+  onDeleteDoctor?: (doctorId: string) => void;
+  onExportJsonBackup?: () => void;
+  onImportJsonBackup?: (parsed: MedikaStoreState) => void;
+  onResetDemoData?: () => void;
 }
 
 export default function ReportsView({
   wards,
   doctors,
-  totalRecords,
-  totalCensusRows,
-  onExportAssemblingCsv,
-  onExportCensusCsv,
-  onExportWardQualityCsv,
   onUpdateWardBeds,
   onAddWard,
+  onUpdateWard,
+  onDeleteWard,
   onAddDoctor,
-  onExportJsonBackup,
-  onImportJsonBackup,
-  onResetDemoData,
+  onUpdateDoctor,
+  onDeleteDoctor,
 }: ReportsViewProps) {
   const [newWardName, setNewWardName] = useState('');
   const [newWardClass, setNewWardClass] = useState('Kelas II');
   const [newWardBeds, setNewWardBeds] = useState('16');
   const [wardError, setWardError] = useState('');
 
+  // Selected / clicked row IDs so clicking the name reveals Edit & Hapus
+  const [activeWardActionId, setActiveWardActionId] = useState<string | null>(null);
+  const [activeDocActionId, setActiveDocActionId] = useState<string | null>(null);
+
+  // Inline editing state for a ward
+  const [editingWardId, setEditingWardId] = useState<string | null>(null);
+  const [editWardName, setEditWardName] = useState('');
+  const [editWardClass, setEditWardClass] = useState('');
+  const [editWardBeds, setEditWardBeds] = useState('');
+  const [editWardError, setEditWardError] = useState('');
+
+  // Inline editing state for a doctor
+  const [editingDocId, setEditingDocId] = useState<string | null>(null);
+  const [editDocName, setEditDocName] = useState('');
+  const [editDocSpec, setEditDocSpec] = useState('');
+  const [editDocError, setEditDocError] = useState('');
+
   const [newDocName, setNewDocName] = useState('');
   const [newDocSpec, setNewDocSpec] = useState('');
   const [docError, setDocError] = useState('');
 
-  const [importError, setImportError] = useState('');
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
   const totalBeds = wards.reduce((sum, w) => sum + w.jumlahTT, 0);
+
+  function startEditingWard(ward: WardMaster) {
+    setEditingWardId(ward.id);
+    setEditWardName(ward.nama);
+    setEditWardClass(ward.kelas);
+    setEditWardBeds(String(ward.jumlahTT));
+    setEditWardError('');
+    setActiveWardActionId(ward.id);
+  }
+
+  function cancelEditingWard() {
+    setEditingWardId(null);
+    setEditWardError('');
+  }
+
+  function saveEditingWard(e: React.FormEvent, wardId: string) {
+    e.preventDefault();
+    const beds = Number(editWardBeds);
+    if (!editWardName.trim()) {
+      setEditWardError('Nama ruang perawatan wajib diisi.');
+      return;
+    }
+    if (Number.isNaN(beds) || beds < 1 || beds > 200) {
+      setEditWardError('Jumlah TT harus antara 1–200.');
+      return;
+    }
+    if (onUpdateWard) {
+      onUpdateWard(wardId, {
+        nama: editWardName.trim(),
+        kelas: editWardClass.trim() || 'Umum',
+        jumlahTT: beds,
+      });
+    } else {
+      onUpdateWardBeds(wardId, beds);
+    }
+    setEditingWardId(null);
+    setEditWardError('');
+  }
+
+  function startEditingDoctor(doc: DoctorMaster) {
+    setEditingDocId(doc.id);
+    setEditDocName(doc.nama);
+    setEditDocSpec(doc.spesialisasi);
+    setEditDocError('');
+    setActiveDocActionId(doc.id);
+  }
+
+  function cancelEditingDoctor() {
+    setEditingDocId(null);
+    setEditDocError('');
+  }
+
+  function saveEditingDoctor(e: React.FormEvent, docId: string) {
+    e.preventDefault();
+    if (!editDocName.trim() || !editDocSpec.trim()) {
+      setEditDocError('Nama dokter dan spesialisasi wajib diisi.');
+      return;
+    }
+    onUpdateDoctor?.(docId, {
+      nama: editDocName.trim(),
+      spesialisasi: editDocSpec.trim(),
+    });
+    setEditingDocId(null);
+    setEditDocError('');
+  }
 
   function handleAddWard(e: React.FormEvent) {
     e.preventDefault();
@@ -108,227 +188,189 @@ export default function ReportsView({
     setDocError('');
   }
 
-  function handleFileImport(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result)) as MedikaStoreState;
-        if (
-          !parsed ||
-          !Array.isArray(parsed.records) ||
-          !Array.isArray(parsed.census) ||
-          !Array.isArray(parsed.wards)
-        ) {
-          setImportError('Format file backup JSON tidak valid.');
-          return;
-        }
-        setImportError('');
-        onImportJsonBackup(parsed);
-      } catch {
-        setImportError('Gagal membaca file JSON. Pastikan file backup valid.');
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
-  }
-
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3.5 sm:gap-4">
         <div>
-          <h1 className="font-heading text-2xl sm:text-[28px] font-bold tracking-tight text-[#0F4ABE] text-balance">
-            Pusat Laporan &amp; Master Data RS
+          <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-[#0F4ABE] leading-tight text-balance">
+            Pengaturan &amp; Master Data RS
           </h1>
-          <p className="mt-1 text-sm text-[#5C647D]">
-            Ekspor laporan siap Excel (CSV), cetak rekap manajemen, backup data, serta kelola kapasitas tempat tidur (TT) &amp; DPJP.
+          <p className="mt-1 text-xs sm:text-sm text-[#5C647D]">
+            Kelola master ruang perawatan, kapasitas tempat tidur (TT), serta daftar dokter penanggung jawab pelayanan (DPJP).
           </p>
-        </div>
-
-        <div className="no-print flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="neu-pill-3d inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold text-[#0A1638] hover:text-[#0F4ABE] cursor-pointer"
-          >
-            <Printer className="h-4 w-4 text-[#0F4ABE]" aria-hidden="true" />
-            <span>Cetak Laporan</span>
-          </button>
-          <button
-            type="button"
-            onClick={onExportJsonBackup}
-            className="btn-blue-3d inline-flex items-center gap-2 rounded-full px-4 py-2.5 text-xs font-semibold text-white cursor-pointer"
-          >
-            <Download className="h-4 w-4" aria-hidden="true" />
-            <span>Backup JSON</span>
-          </button>
         </div>
       </div>
-
-      {/* Signature Image-2 Cobalt Royal Blue 3D Export Hub */}
-      <section className="card-blue-3d rounded-[28px] p-5 sm:p-6 text-white">
-        <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-white/18">
-          <div>
-            <h2 className="font-heading text-base font-bold text-white">
-              Ekspor Laporan Siap Excel (.CSV UTF-8)
-            </h2>
-            <p className="text-xs text-white/80">
-              Format rapi dengan UTF-8 BOM sehingga langsung terbuka rapi di Microsoft Excel tanpa rumus manual.
-            </p>
-          </div>
-          <div className="no-print flex items-center gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="application/json"
-              onChange={handleFileImport}
-              className="hidden"
-              aria-label="Pilih file backup JSON untuk dipulihkan"
-            />
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="water-glass-pill inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/30 cursor-pointer"
-            >
-              <Upload className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Restore JSON</span>
-            </button>
-            <button
-              type="button"
-              onClick={onResetDemoData}
-              className="inline-flex items-center gap-1.5 rounded-full border border-white/30 bg-white/12 px-3.5 py-2 text-xs font-semibold text-white hover:bg-white/22 cursor-pointer"
-            >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Reset Contoh</span>
-            </button>
-          </div>
-        </div>
-
-        {importError && (
-          <p className="mt-3 text-xs text-[#FCA5A5]" role="alert">
-            {importError}
-          </p>
-        )}
-
-        <div className="mt-5 grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="neu-card rounded-[22px] p-5 text-[#0A1638] flex flex-col justify-between gap-4 transition-transform duration-200 hover:-translate-y-1">
-            <div>
-              <FileSpreadsheet className="h-6 w-6 text-[#0F4ABE]" aria-hidden="true" />
-              <h3 className="font-heading mt-3 text-sm font-bold text-[#0A1638]">
-                Rekap Assembling &amp; KLPCM
-              </h3>
-              <p className="mt-1 text-xs text-[#5C647D] leading-relaxed">
-                Berisi No. RM, Pasien, Bangsal, DPJP, Diagnosa ICD-10, ketepatan 2×24 jam, dan skor kelengkapan ({totalRecords} berkas).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onExportAssemblingCsv}
-              className="btn-blue-3d w-full rounded-full px-4 py-2.5 text-xs font-semibold text-white cursor-pointer"
-            >
-              Unduh CSV Assembling
-            </button>
-          </div>
-
-          <div className="neu-card rounded-[22px] p-5 text-[#0A1638] flex flex-col justify-between gap-4 transition-transform duration-200 hover:-translate-y-1">
-            <div>
-              <FileSpreadsheet className="h-6 w-6 text-[#0F4ABE]" aria-hidden="true" />
-              <h3 className="font-heading mt-3 text-sm font-bold text-[#0A1638]">
-                Rekap Sensus Harian &amp; Indikator
-              </h3>
-              <p className="mt-1 text-xs text-[#5C647D] leading-relaxed">
-                Data lengkap mutasi harian pasien, Hari Perawatan (HP), Lama Dirawat, dan ringkasan BOR/AvLOS/TOI/BTO ({totalCensusRows} baris).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onExportCensusCsv}
-              className="btn-blue-3d w-full rounded-full px-4 py-2.5 text-xs font-bold text-white cursor-pointer"
-            >
-              Unduh CSV Sensus Harian
-            </button>
-          </div>
-
-          <div className="neu-card rounded-[22px] p-5 text-[#0A1638] flex flex-col justify-between gap-4 transition-transform duration-200 hover:-translate-y-1">
-            <div>
-              <FileSpreadsheet className="h-6 w-6 text-[#0F4ABE]" aria-hidden="true" />
-              <h3 className="font-heading mt-3 text-sm font-bold text-[#0A1638]">
-                Rekap Mutu per Bangsal
-              </h3>
-              <p className="mt-1 text-xs text-[#5C647D] leading-relaxed">
-                Siap setor ke Komite Mutu &amp; Direksi RS: persentase kelengkapan dokumen dan kepatuhan pengembalian per ruangan ({wards.length} bangsal).
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={onExportWardQualityCsv}
-              className="btn-blue-3d w-full rounded-full px-4 py-2.5 text-xs font-semibold text-white cursor-pointer"
-            >
-              Unduh CSV Mutu Bangsal
-            </button>
-          </div>
-        </div>
-      </section>
 
       {/* Master Data Management: Wards (TT) & Doctors (DPJP) */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Wards & Bed Count Master */}
-        <section className="neu-card lg:col-span-7 rounded-[26px] p-5 sm:p-6">
-          <div className="flex items-center justify-between gap-2 pb-4 border-b border-[#E4E7EE]">
-            <div className="flex items-center gap-2.5">
-              <span className="neu-pill-3d flex h-9 w-9 items-center justify-center rounded-2xl text-[#0F4ABE]">
+        <section className="neu-card lg:col-span-7 rounded-[22px] sm:rounded-[26px] p-4 sm:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pb-4 border-b border-[#E4E7EE]">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="neu-pill-3d flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl text-[#0F4ABE]">
                 <Building2 className="h-4 w-4" aria-hidden="true" />
               </span>
-              <div>
-                <h2 className="font-heading text-base font-bold text-[#0A1638]">
+              <div className="min-w-0">
+                <h2 className="font-heading text-sm sm:text-base font-bold text-[#0A1638]">
                   Master Ruang Perawatan &amp; Tempat Tidur (TT)
                 </h2>
-                <p className="text-xs text-[#5C647D]">
+                <p className="text-[11px] sm:text-xs text-[#5C647D]">
                   Mengubah jumlah TT langsung memperbarui perhitungan BOR, TOI, dan BTO.
                 </p>
               </div>
             </div>
-            <span className="neu-pill-3d rounded-full px-3 py-1 font-mono text-xs font-bold text-[#0F4ABE] tabular-nums">
+            <span className="neu-pill-3d shrink-0 rounded-full px-3 py-1 font-mono text-xs font-bold text-[#0F4ABE] tabular-nums">
               Total {totalBeds} TT
             </span>
           </div>
 
           <div className="mt-4 divide-y divide-[#EFF1F6]">
-            {wards.map((ward) => (
-              <div
-                key={ward.id}
-                className="flex items-center justify-between gap-3 py-3"
-              >
-                <div>
-                  <p className="text-sm font-semibold text-[#0A1638]">{ward.nama}</p>
-                  <p className="text-xs text-[#5C647D]">{ward.kelas}</p>
+            {wards.map((ward) => {
+              const isEditing = editingWardId === ward.id;
+              const isActionVisible = activeWardActionId === ward.id;
+
+              return (
+                <div
+                  key={ward.id}
+                  className="group relative rounded-xl px-2 -mx-2 py-3 transition-colors duration-150 hover:bg-[#F4F7FF]/80"
+                >
+                  {isEditing ? (
+                    <form
+                      onSubmit={(e) => saveEditingWard(e, ward.id)}
+                      className="space-y-2"
+                    >
+                      <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          aria-label={`Edit nama ruang ${ward.nama}`}
+                          value={editWardName}
+                          onChange={(e) => setEditWardName(e.target.value)}
+                          placeholder="Nama ruang perawatan"
+                          className="neu-inset-3d col-span-2 sm:flex-1 sm:min-w-[150px] rounded-xl px-3 py-1.5 text-xs font-semibold text-[#0A1638] focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
+                          autoFocus
+                        />
+                        <input
+                          type="text"
+                          aria-label={`Edit kelas ruang ${ward.nama}`}
+                          value={editWardClass}
+                          onChange={(e) => setEditWardClass(e.target.value)}
+                          placeholder="Kelas"
+                          className="neu-inset-3d w-full sm:w-28 rounded-xl px-2.5 py-1.5 text-xs text-[#0A1638] focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
+                        />
+                        <input
+                          type="number"
+                          min={1}
+                          max={200}
+                          aria-label={`Edit jumlah TT ${ward.nama}`}
+                          value={editWardBeds}
+                          onChange={(e) => setEditWardBeds(e.target.value)}
+                          placeholder="TT"
+                          className="neu-inset-3d w-full sm:w-20 rounded-xl px-2.5 py-1.5 text-right font-mono text-xs font-bold text-[#0A1638] tabular-nums focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
+                        />
+                        <div className="col-span-2 sm:col-span-1 flex items-center gap-1.5 justify-end">
+                          <button
+                            type="submit"
+                            className="btn-blue-3d inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                          >
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Simpan</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={cancelEditingWard}
+                            className="neu-pill-3d inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold text-[#5C647D] hover:text-[#0A1638] cursor-pointer"
+                          >
+                            <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Batal</span>
+                          </button>
+                        </div>
+                      </div>
+                      {editWardError && (
+                        <p className="text-[11px] text-[#D9383A]" role="alert">
+                          {editWardError}
+                        </p>
+                      )}
+                    </form>
+                  ) : (
+                    <div className="flex items-center justify-between gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActiveWardActionId((prev) =>
+                            prev === ward.id ? null : ward.id
+                          )
+                        }
+                        aria-expanded={isActionVisible}
+                        title="Klik atau arahkan kursor untuk mengedit atau menghapus ruangan"
+                        className="text-left min-w-0 flex-1 cursor-pointer focus:outline-none group/title"
+                      >
+                        <p className="text-sm font-semibold text-[#0A1638] group-hover/title:text-[#0F4ABE] transition-colors truncate">
+                          {ward.nama}
+                        </p>
+                        <p className="text-xs text-[#5C647D] truncate">{ward.kelas}</p>
+                      </button>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {/* Hover or Click Action Buttons (Edit & Hapus) */}
+                        <div
+                          className={`no-print items-center gap-1.5 ${
+                            isActionVisible
+                              ? 'flex'
+                              : 'hidden group-hover:flex group-focus-within:flex'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => startEditingWard(ward)}
+                            aria-label={`Edit ruang ${ward.nama}`}
+                            className="neu-pill-3d inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold text-[#0F4ABE] hover:bg-[#EEF2FF] cursor-pointer"
+                          >
+                            <Pencil className="h-3 w-3" aria-hidden="true" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onDeleteWard?.(ward.id);
+                              if (activeWardActionId === ward.id) {
+                                setActiveWardActionId(null);
+                              }
+                            }}
+                            aria-label={`Hapus ruang ${ward.nama}`}
+                            className="neu-pill-3d inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold text-[#D9383A] hover:bg-[#FEF2F2] cursor-pointer"
+                          >
+                            <Trash2 className="h-3 w-3" aria-hidden="true" />
+                            <span>Hapus</span>
+                          </button>
+                        </div>
+
+                        <label
+                          htmlFor={`tt-${ward.id}`}
+                          className="text-xs text-[#5C647D]"
+                        >
+                          Jumlah TT:
+                        </label>
+                        <input
+                          id={`tt-${ward.id}`}
+                          type="number"
+                          min={1}
+                          max={200}
+                          value={ward.jumlahTT}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            if (!Number.isNaN(val) && val >= 1 && val <= 200) {
+                              onUpdateWardBeds(ward.id, val);
+                            }
+                          }}
+                          className="neu-inset-3d w-20 rounded-xl px-2.5 py-1.5 text-right font-mono text-xs font-bold text-[#0A1638] tabular-nums focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
-                <div className="flex items-center gap-2">
-                  <label
-                    htmlFor={`tt-${ward.id}`}
-                    className="text-xs text-[#5C647D]"
-                  >
-                    Jumlah TT:
-                  </label>
-                  <input
-                    id={`tt-${ward.id}`}
-                    type="number"
-                    min={1}
-                    max={200}
-                    value={ward.jumlahTT}
-                    onChange={(e) => {
-                      const val = Number(e.target.value);
-                      if (!Number.isNaN(val) && val >= 1 && val <= 200) {
-                        onUpdateWardBeds(ward.id, val);
-                      }
-                    }}
-                    className="neu-inset-3d w-20 rounded-xl px-2.5 py-1.5 text-right font-mono text-xs font-bold text-[#0A1638] tabular-nums focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
-                  />
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           <form
@@ -338,14 +380,14 @@ export default function ReportsView({
             <p className="text-xs font-semibold text-[#0A1638]">
               Tambah Ruang Perawatan Baru
             </p>
-            <div className="flex flex-wrap gap-2">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-2">
               <input
                 type="text"
                 aria-label="Nama ruang perawatan baru"
                 placeholder="Nama bangsal (misal: R. Dahlia)"
                 value={newWardName}
                 onChange={(e) => setNewWardName(e.target.value)}
-                className="neu-inset-3d flex-1 min-w-[150px] rounded-xl px-3 py-2 text-xs focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
+                className="neu-inset-3d col-span-2 sm:flex-1 sm:min-w-[150px] rounded-xl px-3 py-2 text-xs focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
               />
               <input
                 type="text"
@@ -353,7 +395,7 @@ export default function ReportsView({
                 placeholder="Kelas"
                 value={newWardClass}
                 onChange={(e) => setNewWardClass(e.target.value)}
-                className="neu-inset-3d w-28 rounded-xl px-3 py-2 text-xs focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
+                className="neu-inset-3d w-full sm:w-28 rounded-xl px-3 py-2 text-xs focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
               />
               <input
                 type="number"
@@ -363,11 +405,11 @@ export default function ReportsView({
                 placeholder="TT"
                 value={newWardBeds}
                 onChange={(e) => setNewWardBeds(e.target.value)}
-                className="neu-inset-3d w-20 rounded-xl px-3 py-2 text-xs tabular-nums focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
+                className="neu-inset-3d w-full sm:w-20 rounded-xl px-3 py-2 text-xs tabular-nums focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
               />
               <button
                 type="submit"
-                className="btn-blue-3d inline-flex items-center gap-1 rounded-full px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                className="btn-blue-3d col-span-2 sm:col-span-1 inline-flex min-h-[38px] items-center justify-center gap-1 rounded-full px-4 py-2 text-xs font-semibold text-white cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Tambah</span>
@@ -382,28 +424,148 @@ export default function ReportsView({
         </section>
 
         {/* Doctor DPJP Master */}
-        <section className="neu-card lg:col-span-5 rounded-[26px] p-5 sm:p-6">
+        <section className="neu-card lg:col-span-5 rounded-[22px] sm:rounded-[26px] p-4 sm:p-6">
           <div className="flex items-center gap-2.5 pb-4 border-b border-[#E4E7EE]">
-            <span className="neu-pill-3d flex h-9 w-9 items-center justify-center rounded-2xl text-[#0F4ABE]">
+            <span className="neu-pill-3d flex h-9 w-9 shrink-0 items-center justify-center rounded-2xl text-[#0F4ABE]">
               <UserPlus className="h-4 w-4" aria-hidden="true" />
             </span>
             <div>
-              <h2 className="font-heading text-base font-bold text-[#0A1638]">
+              <h2 className="font-heading text-sm sm:text-base font-bold text-[#0A1638]">
                 Master Dokter DPJP
               </h2>
-              <p className="text-xs text-[#5C647D]">
+              <p className="text-[11px] sm:text-xs text-[#5C647D]">
                 Daftar dokter penanggung jawab untuk form assembling &amp; audit KLPCM.
               </p>
             </div>
           </div>
 
           <div className="mt-4 divide-y divide-[#EFF1F6]">
-            {doctors.map((doc) => (
-              <div key={doc.id} className="py-3">
-                <p className="text-sm font-semibold text-[#0A1638]">{doc.nama}</p>
-                <p className="text-xs text-[#5C647D]">{doc.spesialisasi}</p>
-              </div>
-            ))}
+            {doctors.map((doc) => {
+              const isEditing = editingDocId === doc.id;
+              const isActionVisible = activeDocActionId === doc.id;
+
+              return (
+                <div
+                  key={doc.id}
+                  className="group relative rounded-xl px-2 -mx-2 py-3 transition-colors duration-150 hover:bg-[#F4F7FF]/80"
+                >
+                  {isEditing ? (
+                    <form
+                      onSubmit={(e) => saveEditingDoctor(e, doc.id)}
+                      className="space-y-2"
+                    >
+                      <input
+                        type="text"
+                        aria-label={`Edit nama dokter ${doc.nama}`}
+                        value={editDocName}
+                        onChange={(e) => setEditDocName(e.target.value)}
+                        placeholder="Nama lengkap dokter DPJP"
+                        className="neu-inset-3d w-full rounded-xl px-3 py-1.5 text-xs font-semibold text-[#0A1638] focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
+                        autoFocus
+                      />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          aria-label={`Edit spesialisasi ${doc.nama}`}
+                          value={editDocSpec}
+                          onChange={(e) => setEditDocSpec(e.target.value)}
+                          placeholder="Spesialisasi"
+                          className="neu-inset-3d flex-1 min-w-[140px] rounded-xl px-3 py-1.5 text-xs text-[#0A1638] focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
+                        />
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="submit"
+                            className="btn-blue-3d inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold text-white cursor-pointer"
+                          >
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Simpan</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={cancelEditingDoctor}
+                            className="neu-pill-3d inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold text-[#5C647D] hover:text-[#0A1638] cursor-pointer"
+                          >
+                            <X className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Batal</span>
+                          </button>
+                        </div>
+                      </div>
+                      {editDocError && (
+                        <p className="text-[11px] text-[#D9383A]" role="alert">
+                          {editDocError}
+                        </p>
+                      )}
+                    </form>
+                  ) : (
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setActiveDocActionId((prev) =>
+                            prev === doc.id ? null : doc.id
+                          )
+                        }
+                        aria-expanded={isActionVisible}
+                        title="Klik atau arahkan kursor untuk mengedit atau menghapus dokter"
+                        className="flex items-center gap-3 min-w-0 flex-1 text-left cursor-pointer focus:outline-none group/doc"
+                      >
+                        <div className="relative h-10 w-10 shrink-0 overflow-hidden rounded-full ring-2 ring-[#E4E7EE] bg-[#EAEAEA]">
+                          <Image
+                            src={AVATAR_IMAGES[doc.avatarKey]}
+                            alt={doc.nama}
+                            fill
+                            sizes="40px"
+                            referrerPolicy="no-referrer"
+                            className="object-cover object-top"
+                          />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-[#0A1638] group-hover/doc:text-[#0F4ABE] transition-colors truncate">
+                            {doc.nama}
+                          </p>
+                          <p className="text-xs text-[#5C647D] truncate">
+                            {doc.spesialisasi}
+                          </p>
+                        </div>
+                      </button>
+
+                      {/* Hover or Click Action Buttons (Edit & Hapus) */}
+                      <div
+                        className={`no-print items-center gap-1.5 shrink-0 ${
+                          isActionVisible
+                            ? 'flex'
+                            : 'hidden group-hover:flex group-focus-within:flex'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => startEditingDoctor(doc)}
+                          aria-label={`Edit dokter ${doc.nama}`}
+                          className="neu-pill-3d inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold text-[#0F4ABE] hover:bg-[#EEF2FF] cursor-pointer"
+                        >
+                          <Pencil className="h-3 w-3" aria-hidden="true" />
+                          <span>Edit</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onDeleteDoctor?.(doc.id);
+                            if (activeDocActionId === doc.id) {
+                              setActiveDocActionId(null);
+                            }
+                          }}
+                          aria-label={`Hapus dokter ${doc.nama}`}
+                          className="neu-pill-3d inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-semibold text-[#D9383A] hover:bg-[#FEF2F2] cursor-pointer"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          <span>Hapus</span>
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           <form
@@ -421,7 +583,7 @@ export default function ReportsView({
               onChange={(e) => setNewDocName(e.target.value)}
               className="neu-inset-3d w-full rounded-xl px-3 py-2 text-xs focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
             />
-            <div className="flex gap-2">
+            <div className="flex flex-col sm:flex-row gap-2">
               <input
                 type="text"
                 aria-label="Spesialisasi dokter"
@@ -432,7 +594,7 @@ export default function ReportsView({
               />
               <button
                 type="submit"
-                className="btn-blue-3d inline-flex items-center gap-1 rounded-full px-4 py-2 text-xs font-semibold text-white cursor-pointer"
+                className="btn-blue-3d inline-flex min-h-[38px] items-center justify-center gap-1 rounded-full px-4 py-2 text-xs font-semibold text-white cursor-pointer"
               >
                 <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Simpan</span>

@@ -1,7 +1,13 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import { Calendar, Plus, Trash2 } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import {
   CENSUS_WARD_GROUPS,
   type CensusClass,
@@ -18,6 +24,8 @@ import {
 import {
   calculateCensusSheetSummary,
   formatIndonesianDate,
+  MONTH_NAMES_ID,
+  MONTH_SHORT_NAMES_ID,
 } from '@/lib/rm-calculations';
 
 interface CensusViewProps {
@@ -102,12 +110,73 @@ export default function CensusView({
   onSaveSheet,
 }: CensusViewProps) {
   const [selectedDate, setSelectedDate] = useState<string>('2026-12-02');
+  const [datePickerOpen, setDatePickerOpen] = useState<boolean>(false);
+  const datePickerRef = useRef<HTMLDivElement>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<string>(
     CENSUS_WARD_GROUPS[0].id
   );
   const [selectedSheetId, setSelectedSheetId] = useState<string>(
     CENSUS_WARD_GROUPS[0].sheets[0].id
   );
+
+  useEffect(() => {
+    function handleOutsideClick(e: MouseEvent) {
+      if (
+        datePickerRef.current &&
+        !datePickerRef.current.contains(e.target as Node)
+      ) {
+        setDatePickerOpen(false);
+      }
+    }
+    function handleEscape(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setDatePickerOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, []);
+
+  const parsedDate = useMemo(() => {
+    const [y, m, d] = selectedDate.split('-').map(Number);
+    return {
+      year: Number.isFinite(y) ? y : 2026,
+      month: Number.isFinite(m) && m >= 1 && m <= 12 ? m : 12,
+      day: Number.isFinite(d) && d >= 1 && d <= 31 ? d : 2,
+    };
+  }, [selectedDate]);
+
+  const daysInSelectedMonth = useMemo(
+    () => new Date(parsedDate.year, parsedDate.month, 0).getDate(),
+    [parsedDate.year, parsedDate.month]
+  );
+
+  const formattedDateButtonLabel = useMemo(() => {
+    const dayStr = String(parsedDate.day).padStart(2, '0');
+    const monthName = MONTH_NAMES_ID[parsedDate.month - 1] ?? 'Desember';
+    return `${dayStr} ${monthName} ${parsedDate.year}`;
+  }, [parsedDate]);
+
+  function updateDateParts(
+    nextYear: number,
+    nextMonth: number,
+    nextDay: number,
+    closeAfterSelect = false
+  ) {
+    const maxDay = new Date(nextYear, nextMonth, 0).getDate();
+    const clampedDay = Math.min(Math.max(1, nextDay), maxDay);
+    const iso = `${nextYear}-${String(nextMonth).padStart(2, '0')}-${String(
+      clampedDay
+    ).padStart(2, '0')}`;
+    setSelectedDate(iso);
+    if (closeAfterSelect) {
+      setDatePickerOpen(false);
+    }
+  }
 
   const activeGroup = useMemo(
     () =>
@@ -146,6 +215,21 @@ export default function CensusView({
     () => calculateCensusSheetSummary(currentSheet),
     [currentSheet]
   );
+
+  const recordedDaysInMonth = useMemo(() => {
+    const prefix = `${parsedDate.year}-${String(parsedDate.month).padStart(
+      2,
+      '0'
+    )}-`;
+    const set = new Set<number>();
+    for (const s of censusSheets) {
+      if (s.ruangId === activeSheetMeta.id && s.tanggal.startsWith(prefix)) {
+        const d = Number(s.tanggal.slice(8, 10));
+        if (Number.isFinite(d)) set.add(d);
+      }
+    }
+    return set;
+  }, [censusSheets, activeSheetMeta.id, parsedDate.year, parsedDate.month]);
 
   function getOrAppendMasukRow(
     list: CensusMasukPatientRow[],
@@ -197,14 +281,16 @@ export default function CensusView({
     currentSheet.keluar.length
   );
 
-  const midLeftRowCount = Math.max(
+  const mKurangRowCount = Math.max(
     1,
     currentSheet.pindahan.length,
-    currentSheet.dipindahkan.length
+    currentSheet.meninggalKurang48.length
   );
-
-  const mKurangRowCount = Math.max(1, currentSheet.meninggalKurang48.length);
-  const mLebihRowCount = Math.max(1, currentSheet.meninggalLebih48.length);
+  const mLebihRowCount = Math.max(
+    1,
+    currentSheet.dipindahkan.length,
+    currentSheet.meninggalLebih48.length
+  );
 
   function handleAddRow(section: CensusSheetSectionKey) {
     const nextSheet: DailyCensusSheet = { ...currentSheet };
@@ -220,13 +306,13 @@ export default function CensusView({
       nextSheet.keluar = nextRows;
     } else if (section === 'pindahan') {
       const targetLen =
-        Math.max(currentSheet.pindahan.length, midLeftRowCount) + 1;
+        Math.max(currentSheet.pindahan.length, mKurangRowCount) + 1;
       const nextRows = [...currentSheet.pindahan];
       while (nextRows.length < targetLen) nextRows.push(createBlankMasukRow());
       nextSheet.pindahan = nextRows;
     } else if (section === 'dipindahkan') {
       const targetLen =
-        Math.max(currentSheet.dipindahkan.length, midLeftRowCount) + 1;
+        Math.max(currentSheet.dipindahkan.length, mLebihRowCount) + 1;
       const nextRows = [...currentSheet.dipindahkan];
       while (nextRows.length < targetLen)
         nextRows.push(createBlankDipindahkanRow());
@@ -343,7 +429,9 @@ export default function CensusView({
     return { jenisKelamin: gender, umur: Number(cleaned) };
   }
 
-  // Exact original crisp Excel styling (pure white headers & TOTAL rows, 1px black borders, compact height to fit full view)
+  // Exact original crisp Excel styling with Cobalt Royal Blue section title bars
+  const thTitleClass =
+    'border border-black bg-[#0F4ABE] px-1 py-1 text-center font-bold text-white select-none';
   const thClass =
     'border border-black bg-white px-0.5 py-0.5 text-center font-bold text-[9px] xl:text-[10px] leading-tight text-black select-none';
   const tdInputCell =
@@ -353,7 +441,7 @@ export default function CensusView({
   const tdTotalClass =
     'border border-black bg-white px-0.5 py-0.5 text-center font-bold font-mono text-[9.5px] xl:text-[10px] leading-tight text-black tabular-nums';
   const addRowBtnClass =
-    'no-print inline-flex h-[16px] w-[16px] shrink-0 items-center justify-center rounded border border-black/30 bg-white text-black hover:bg-[#0F4ABE] hover:border-[#0F4ABE] hover:text-white transition-colors';
+    'no-print inline-flex h-[16px] w-[16px] shrink-0 items-center justify-center rounded border border-white/50 bg-white/15 text-white hover:bg-white hover:border-white hover:text-[#0F4ABE] transition-colors cursor-pointer';
 
   function renderKelasCells(
     currentKelas: CensusClass,
@@ -440,31 +528,152 @@ export default function CensusView({
   return (
     <div className="space-y-4">
       {/* Page Header matching ReportsView style + Top-Right Date Picker */}
-      <div className="flex flex-wrap items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3.5 sm:gap-4">
         <div>
-          <h1 className="font-heading text-2xl sm:text-[28px] font-bold tracking-tight text-[#0F4ABE] text-balance">
+          <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-[#0F4ABE] leading-tight text-balance">
             SENSUS HARIAN RAWAT INAP
           </h1>
-          <p className="mt-1 text-sm text-[#5C647D]">
+          <p className="mt-1 text-xs sm:text-sm text-[#5C647D]">
             Input mutasi pasien 24 jam, pemantauan kapasitas tempat tidur (TT), dan rekapitulasi harian tiap ruang rawat inap.
           </p>
         </div>
 
-        <div className="no-print neu-card flex items-center gap-2.5 rounded-full px-4 py-2 shrink-0">
-          <Calendar className="h-4 w-4 text-[#0F4ABE] shrink-0" aria-hidden="true" />
-          <label
-            htmlFor="sensus-date-picker"
-            className="text-xs font-semibold text-[#0A1638] whitespace-nowrap"
-          >
-            Tanggal Sensus:
-          </label>
-          <input
+        <div ref={datePickerRef} className="no-print relative shrink-0">
+          <button
+            type="button"
             id="sensus-date-picker"
-            type="date"
-            value={selectedDate}
-            onChange={(e) => setSelectedDate(e.target.value)}
-            className="neu-inset-3d rounded-full px-3 py-1 text-xs font-semibold text-[#0A1638] tabular-nums focus:border-[#0F4ABE] focus:bg-white focus:outline-none cursor-pointer"
-          />
+            onClick={() => setDatePickerOpen((prev) => !prev)}
+            aria-expanded={datePickerOpen}
+            aria-haspopup="dialog"
+            className="btn-blue-3d inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold text-white cursor-pointer"
+          >
+            <span className="tabular-nums">{formattedDateButtonLabel}</span>
+            <ChevronDown
+              className={`h-3.5 w-3.5 text-white/90 transition-transform ${
+                datePickerOpen ? 'rotate-180' : ''
+              }`}
+              aria-hidden="true"
+            />
+          </button>
+
+          {datePickerOpen && (
+            <div
+              role="dialog"
+              aria-label="Pilih tanggal, bulan, dan tahun sensus harian"
+              className="neu-card absolute right-0 top-full z-50 mt-2.5 w-[min(20.5rem,calc(100vw-2rem))] rounded-[22px] p-3.5"
+            >
+              {/* Year Switcher */}
+              <div className="mb-3 flex items-center justify-between rounded-xl bg-white/80 px-2.5 py-1.5 border border-[#0F4ABE]/10">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateDateParts(
+                      parsedDate.year - 1,
+                      parsedDate.month,
+                      parsedDate.day
+                    )
+                  }
+                  aria-label="Tahun sebelumnya"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#0A1638] hover:bg-[#0F4ABE]/10 hover:text-[#0F4ABE] transition-colors cursor-pointer"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <span className="font-heading text-xs font-bold text-[#0A1638] tabular-nums">
+                  Tahun {parsedDate.year}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateDateParts(
+                      parsedDate.year + 1,
+                      parsedDate.month,
+                      parsedDate.day
+                    )
+                  }
+                  aria-label="Tahun berikutnya"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#0A1638] hover:bg-[#0F4ABE]/10 hover:text-[#0F4ABE] transition-colors cursor-pointer"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Month Grid (Jan - Des) */}
+              <div className="mb-3">
+                <p className="mb-1.5 px-1 text-[10px] font-bold uppercase tracking-wider text-[#5C647D]">
+                  Pilih Bulan
+                </p>
+                <div className="grid grid-cols-4 gap-1.5">
+                  {MONTH_SHORT_NAMES_ID.map((mLabel, idx) => {
+                    const mNum = idx + 1;
+                    const active = parsedDate.month === mNum;
+                    return (
+                      <button
+                        key={mLabel}
+                        type="button"
+                        onClick={() =>
+                          updateDateParts(
+                            parsedDate.year,
+                            mNum,
+                            parsedDate.day
+                          )
+                        }
+                        className={`rounded-lg py-1.5 text-[11px] font-bold transition-all cursor-pointer ${
+                          active
+                            ? 'btn-blue-3d text-white'
+                            : 'bg-white/75 text-[#0A1638] hover:bg-white hover:text-[#0F4ABE]'
+                        }`}
+                      >
+                        {mLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Day Grid (01 .. daysInSelectedMonth) */}
+              <div>
+                <p className="mb-1.5 px-1 text-[10px] font-bold uppercase tracking-wider text-[#5C647D]">
+                  Pilih Tanggal ({MONTH_NAMES_ID[parsedDate.month - 1]}{' '}
+                  {parsedDate.year})
+                </p>
+                <div className="grid grid-cols-7 gap-1">
+                  {Array.from({ length: daysInSelectedMonth }).map((_, idx) => {
+                    const dayNum = idx + 1;
+                    const isSelectedDay = parsedDate.day === dayNum;
+                    const hasData = recordedDaysInMonth.has(dayNum);
+                    return (
+                      <button
+                        key={dayNum}
+                        type="button"
+                        onClick={() =>
+                          updateDateParts(
+                            parsedDate.year,
+                            parsedDate.month,
+                            dayNum,
+                            true
+                          )
+                        }
+                        className={`relative flex h-8 flex-col items-center justify-center rounded-lg text-[11px] font-bold tabular-nums transition-all cursor-pointer ${
+                          isSelectedDay
+                            ? 'btn-blue-3d text-white'
+                            : 'bg-white/75 text-[#0A1638] hover:bg-white hover:text-[#0F4ABE]'
+                        }`}
+                      >
+                        <span>{String(dayNum).padStart(2, '0')}</span>
+                        {hasData && (
+                          <span
+                            className={`mt-0.5 h-1 w-1 rounded-full ${
+                              isSelectedDay ? 'bg-white' : 'bg-[#0F4ABE]'
+                            }`}
+                          />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </div>
 
@@ -514,8 +723,8 @@ export default function CensusView({
                   onClick={() => setSelectedSheetId(sheetTab.id)}
                   className={`inline-flex items-center rounded-t-lg px-4 text-xs font-bold cursor-pointer ${
                     isActive
-                      ? 'relative z-10 -mb-[2px] border-2 border-b-0 border-black bg-white pt-2 pb-2.5 text-[#107C41]'
-                      : 'border border-b-0 border-black/30 bg-[#EEF2F6] py-1.5 text-[#475569] hover:bg-[#E2E8F0] hover:text-black'
+                      ? 'relative z-10 -mb-[2px] border-2 border-b-0 border-black bg-white pt-2 pb-2.5 text-[#0F4ABE]'
+                      : 'border border-b-0 border-black/30 bg-[#EEF2F6] py-1.5 text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F4ABE]'
                   }`}
                 >
                   <span>{sheetTab.label}</span>
@@ -527,9 +736,9 @@ export default function CensusView({
 
         <div className="no-scrollbar overflow-x-auto rounded-[18px] border-2 border-black bg-white p-2.5 shadow-sm">
           <div className="w-full min-w-[960px] mx-auto bg-white text-black">
-            {/* Top Title Banner with Excel Green Highlight Line */}
+            {/* Top Title Banner with Royal Blue Highlight Line */}
             <div className="text-center pb-1">
-              <div className="border-b-2 border-[#107C41] pb-0.5">
+              <div className="border-b-2 border-[#0F4ABE] pb-0.5">
                 <p className="text-[13px] font-bold tracking-wide text-black uppercase">
                   SENSUS HARIAN RAWAT INAP
                 </p>
@@ -581,7 +790,7 @@ export default function CensusView({
             </colgroup>
             <thead>
               <tr>
-                <th colSpan={8} className={`${thClass} py-1 text-[11px]`}>
+                <th colSpan={8} className={`${thTitleClass} text-[11px]`}>
                   <div className="flex items-center justify-between px-1">
                     <span className="mx-auto pl-4">
                       PASIEN MASUK 24 JAM TERAKHIR
@@ -597,7 +806,7 @@ export default function CensusView({
                     </button>
                   </div>
                 </th>
-                <th colSpan={17} className={`${thClass} py-1 text-[11px]`}>
+                <th colSpan={17} className={`${thTitleClass} text-[11px]`}>
                   <div className="flex items-center justify-between px-1">
                     <span className="mx-auto pl-4">
                       PASIEN KELUAR 24 JAM TERAKHIR
@@ -896,43 +1105,31 @@ export default function CensusView({
           </table>
 
           {/* =================================================================== */}
-          {/* BAND 2: PINDAHAN | DIPINDAHKAN | MENINGGAL <48 JAM & >48 JAM        */}
-          {/* Seamless single-border full-width joined Excel layout               */}
+          {/* BAND 2: 2x2 PROPORTIONAL STACKED TABLES (50% LEFT | 50% RIGHT)      */}
+          {/* Left: PASIEN PINDAHAN (Top) & PASIEN DIPINDAHKAN (Bottom)           */}
+          {/* Right: PASIEN MENINGGAL <48 JAM (Top) & >48 JAM (Bottom)            */}
           {/* =================================================================== */}
-          <div className="mt-1.5 flex items-start w-full">
-            {/* Left Unified Table: 59.22% */}
-            <div className="w-[59.22%] shrink-0">
+          <div className="mt-1.5 flex items-stretch w-full">
+            {/* Left Stacked Tables: PINDAHAN & DIPINDAHKAN (50.00% width) */}
+            <div className="w-1/2 shrink-0 flex flex-col">
+              {/* Sub-table L1: PASIEN PINDAHAN 24 JAM TERAKHIR */}
               <table
-                aria-label="Tabel Pasien Pindahan dan Pasien Dipindahkan 24 Jam Terakhir"
+                aria-label="Tabel Pasien Pindahan 24 Jam Terakhir"
                 className="w-full border-collapse border border-black table-fixed"
               >
                 <colgroup>
-                  {/* Pindahan (8 cols) */}
-                  <col className="w-[6.60%]" />
-                  <col className="w-[16.89%]" />
-                  <col className="w-[2.64%]" />
-                  <col className="w-[2.64%]" />
-                  <col className="w-[2.64%]" />
-                  <col className="w-[5.28%]" />
-                  <col className="w-[3.43%]" />
-                  <col className="w-[3.43%]" />
-                  {/* Dipindahkan (12 cols) */}
-                  <col className="w-[6.60%]" />
-                  <col className="w-[17.68%]" />
-                  <col className="w-[2.64%]" />
-                  <col className="w-[2.64%]" />
-                  <col className="w-[2.64%]" />
-                  <col className="w-[5.28%]" />
-                  <col className="w-[3.17%]" />
-                  <col className="w-[3.17%]" />
-                  <col className="w-[2.90%]" />
-                  <col className="w-[2.90%]" />
-                  <col className="w-[3.96%]" />
-                  <col className="w-[2.87%]" />
+                  <col className="w-[10.50%]" />
+                  <col className="w-[56.00%]" />
+                  <col className="w-[4.50%]" />
+                  <col className="w-[4.50%]" />
+                  <col className="w-[4.50%]" />
+                  <col className="w-[9.00%]" />
+                  <col className="w-[5.50%]" />
+                  <col className="w-[5.50%]" />
                 </colgroup>
                 <thead>
-                  <tr>
-                    <th colSpan={8} className={`${thClass} py-1 text-[10px]`}>
+                  <tr className="h-[24px]">
+                    <th colSpan={8} className={`${thTitleClass} text-[10px]`}>
                       <div className="flex items-center justify-between px-1">
                         <span className="mx-auto pl-3">
                           PASIEN PINDAHAN 24 JAM TERAKHIR
@@ -948,24 +1145,8 @@ export default function CensusView({
                         </button>
                       </div>
                     </th>
-                    <th colSpan={12} className={`${thClass} py-1 text-[10px]`}>
-                      <div className="flex items-center justify-between px-1">
-                        <span className="mx-auto pl-3">
-                          PASIEN DIPINDAHKAN 24 JAM TERAKHIR
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleAddRow('dipindahkan')}
-                          title="Tambah baris Pasien Dipindahkan"
-                          aria-label="Tambah baris Pasien Dipindahkan"
-                          className={addRowBtnClass}
-                        >
-                          <Plus className="h-3 w-3" />
-                        </button>
-                      </div>
-                    </th>
                   </tr>
-                  <tr>
+                  <tr className="h-[18px]">
                     <th rowSpan={3} className={thClass}>
                       NO. RM
                     </th>
@@ -981,59 +1162,25 @@ export default function CensusView({
                     <th colSpan={2} className={thClass}>
                       STATUS
                     </th>
-
-                    <th rowSpan={3} className={thClass}>
-                      NO. RM
-                    </th>
-                    <th rowSpan={3} className={thClass}>
-                      NAMA PASIEN
-                    </th>
-                    <th colSpan={3} rowSpan={2} className={thClass}>
-                      KELAS
-                    </th>
-                    <th rowSpan={3} className={thClass}>
-                      NON KELAS
-                    </th>
-                    <th colSpan={6} className={thClass}>
-                      STATUS
-                    </th>
                   </tr>
-                  <tr>
+                  <tr className="h-[18px]">
                     <th colSpan={2} className={thClass}>
                       UMUR
                     </th>
-                    <th colSpan={2} className={thClass}>
-                      UMUR
-                    </th>
-                    <th colSpan={4} className={thClass}>
-                      PEMBAYARAN
-                    </th>
                   </tr>
-                  <tr>
+                  <tr className="h-[18px]">
                     <th className={thClass}>1</th>
                     <th className={thClass}>2</th>
                     <th className={thClass}>3</th>
                     <th className={thClass}>L</th>
                     <th className={thClass}>P</th>
-
-                    <th className={thClass}>1</th>
-                    <th className={thClass}>2</th>
-                    <th className={thClass}>3</th>
-                    <th className={thClass}>L</th>
-                    <th className={thClass}>P</th>
-                    <th className={thClass}>B</th>
-                    <th className={thClass}>K</th>
-                    <th className={thClass}>THL</th>
-                    <th className={thClass}>T</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {Array.from({ length: midLeftRowCount }).map((_, idx) => {
+                  {Array.from({ length: mKurangRowCount }).map((_, idx) => {
                     const pIn = currentSheet.pindahan[idx];
-                    const pOut = currentSheet.dipindahkan[idx];
                     return (
-                      <tr key={`mid-left-${idx}`}>
-                        {/* Pindahan inline cells */}
+                      <tr key={`pindahan-${idx}`} className="h-[20px]">
                         <td className={tdInputCell}>
                           <input
                             type="text"
@@ -1059,7 +1206,7 @@ export default function CensusView({
                                 namaPasien: e.target.value.toUpperCase(),
                               }))
                             }
-                            className="h-full w-full bg-transparent px-1 pr-5 text-[10px] text-black focus:outline-none"
+                            className="h-full w-full bg-transparent px-1.5 pr-5 text-[10px] text-black focus:outline-none"
                           />
                           {pIn && (
                             <button
@@ -1087,8 +1234,116 @@ export default function CensusView({
                               ...handleUmurInput(raw, g),
                             }))
                         )}
+                      </tr>
+                    );
+                  })}
 
-                        {/* Dipindahkan inline cells */}
+                  <tr className="h-[20px]">
+                    <td colSpan={2} className={tdTotalClass}>
+                      TOTAL
+                    </td>
+                    <td className={tdTotalClass}>
+                      {summary.pindahanTotals.kelas1}
+                    </td>
+                    <td className={tdTotalClass}>
+                      {summary.pindahanTotals.kelas2}
+                    </td>
+                    <td className={tdTotalClass}>
+                      {summary.pindahanTotals.kelas3}
+                    </td>
+                    <td className={tdTotalClass}>
+                      {summary.pindahanTotals.nonKelas}
+                    </td>
+                    <td className={tdTotalClass}>
+                      {summary.pindahanTotals.umurL}
+                    </td>
+                    <td className={tdTotalClass}>
+                      {summary.pindahanTotals.umurP}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+
+              {/* Sub-table L2: PASIEN DIPINDAHKAN 24 JAM TERAKHIR */}
+              <table
+                aria-label="Tabel Pasien Dipindahkan 24 Jam Terakhir"
+                className="w-full -mt-[1px] border-collapse border border-black table-fixed"
+              >
+                <colgroup>
+                  <col className="w-[10.50%]" />
+                  <col className="w-[32.50%]" />
+                  <col className="w-[4.50%]" />
+                  <col className="w-[4.50%]" />
+                  <col className="w-[4.50%]" />
+                  <col className="w-[9.00%]" />
+                  <col className="w-[5.50%]" />
+                  <col className="w-[5.50%]" />
+                  <col className="w-[5.50%]" />
+                  <col className="w-[5.50%]" />
+                  <col className="w-[7.00%]" />
+                  <col className="w-[5.50%]" />
+                </colgroup>
+                <thead>
+                  <tr className="h-[24px]">
+                    <th colSpan={12} className={`${thTitleClass} text-[10px]`}>
+                      <div className="flex items-center justify-between px-1">
+                        <span className="mx-auto pl-3">
+                          PASIEN DIPINDAHKAN 24 JAM TERAKHIR
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleAddRow('dipindahkan')}
+                          title="Tambah baris Pasien Dipindahkan"
+                          aria-label="Tambah baris Pasien Dipindahkan"
+                          className={addRowBtnClass}
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </th>
+                  </tr>
+                  <tr className="h-[18px]">
+                    <th rowSpan={3} className={thClass}>
+                      NO. RM
+                    </th>
+                    <th rowSpan={3} className={thClass}>
+                      NAMA PASIEN
+                    </th>
+                    <th colSpan={3} rowSpan={2} className={thClass}>
+                      KELAS
+                    </th>
+                    <th rowSpan={3} className={thClass}>
+                      NON KELAS
+                    </th>
+                    <th colSpan={6} className={thClass}>
+                      STATUS
+                    </th>
+                  </tr>
+                  <tr className="h-[18px]">
+                    <th colSpan={2} className={thClass}>
+                      UMUR
+                    </th>
+                    <th colSpan={4} className={thClass}>
+                      PEMBAYARAN
+                    </th>
+                  </tr>
+                  <tr className="h-[18px]">
+                    <th className={thClass}>1</th>
+                    <th className={thClass}>2</th>
+                    <th className={thClass}>3</th>
+                    <th className={thClass}>L</th>
+                    <th className={thClass}>P</th>
+                    <th className={thClass}>B</th>
+                    <th className={thClass}>K</th>
+                    <th className={thClass}>THL</th>
+                    <th className={thClass}>T</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {Array.from({ length: mLebihRowCount }).map((_, idx) => {
+                    const pOut = currentSheet.dipindahkan[idx];
+                    return (
+                      <tr key={`dipindahkan-${idx}`} className="h-[20px]">
                         <td className={tdInputCell}>
                           <input
                             type="text"
@@ -1114,7 +1369,7 @@ export default function CensusView({
                                 namaPasien: e.target.value.toUpperCase(),
                               }))
                             }
-                            className="h-full w-full bg-transparent px-1 pr-5 text-[10px] text-black focus:outline-none"
+                            className="h-full w-full bg-transparent px-1.5 pr-5 text-[10px] text-black focus:outline-none"
                           />
                           {pOut && (
                             <button
@@ -1156,29 +1411,7 @@ export default function CensusView({
                     );
                   })}
 
-                  <tr>
-                    <td colSpan={2} className={tdTotalClass}>
-                      TOTAL
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.pindahanTotals.kelas1}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.pindahanTotals.kelas2}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.pindahanTotals.kelas3}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.pindahanTotals.nonKelas}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.pindahanTotals.umurL}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.pindahanTotals.umurP}
-                    </td>
-
+                  <tr className="h-[20px]">
                     <td colSpan={2} className={tdTotalClass}>
                       TOTAL
                     </td>
@@ -1217,31 +1450,31 @@ export default function CensusView({
               </table>
             </div>
 
-            {/* Right Stacked Tables: MENINGGAL <48J & >48J (40.78% with -ml-[1px] shared seam) */}
-            <div className="w-[40.78%] -ml-[1px] shrink-0 flex flex-col">
-              {/* Sub-table A: MENINGGAL SEBELUM 48 JAM */}
+            {/* Right Stacked Tables: MENINGGAL <48J & >48J (50.00% with -ml-[1px] shared seam) */}
+            <div className="w-[calc(50%+1px)] -ml-[1px] shrink-0 flex flex-col">
+              {/* Sub-table R1: MENINGGAL SEBELUM 48 JAM */}
               <table
                 aria-label="Tabel Pasien Meninggal Dunia Sebelum 48 Jam"
                 className="w-full border-collapse border border-black table-fixed"
               >
                 <colgroup>
-                  <col className="w-[9.56%]" />
-                  <col className="w-[25.43%]" />
-                  <col className="w-[3.82%]" />
-                  <col className="w-[3.82%]" />
-                  <col className="w-[3.82%]" />
-                  <col className="w-[7.65%]" />
-                  <col className="w-[4.59%]" />
-                  <col className="w-[4.59%]" />
-                  <col className="w-[4.21%]" />
-                  <col className="w-[4.21%]" />
-                  <col className="w-[5.74%]" />
-                  <col className="w-[4.21%]" />
-                  <col className="w-[18.35%]" />
+                  <col className="w-[10.00%]" />
+                  <col className="w-[26.00%]" />
+                  <col className="w-[3.80%]" />
+                  <col className="w-[3.80%]" />
+                  <col className="w-[3.80%]" />
+                  <col className="w-[7.60%]" />
+                  <col className="w-[4.60%]" />
+                  <col className="w-[4.60%]" />
+                  <col className="w-[4.20%]" />
+                  <col className="w-[4.20%]" />
+                  <col className="w-[5.60%]" />
+                  <col className="w-[4.20%]" />
+                  <col className="w-[17.60%]" />
                 </colgroup>
                 <thead>
-                  <tr>
-                    <th colSpan={13} className={`${thClass} py-1 text-[10px]`}>
+                  <tr className="h-[24px]">
+                    <th colSpan={13} className={`${thTitleClass} text-[10px]`}>
                       <div className="flex items-center justify-between px-1">
                         <span className="mx-auto pl-3">
                           PASIEN MENINGGAL DUNIA SEBELUM 48 JAM
@@ -1258,7 +1491,7 @@ export default function CensusView({
                       </div>
                     </th>
                   </tr>
-                  <tr>
+                  <tr className="h-[18px]">
                     <th rowSpan={3} className={thClass}>
                       NO. RM
                     </th>
@@ -1278,7 +1511,7 @@ export default function CensusView({
                       DIAGNOSA KELUAR
                     </th>
                   </tr>
-                  <tr>
+                  <tr className="h-[18px]">
                     <th colSpan={2} className={thClass}>
                       UMUR
                     </th>
@@ -1286,7 +1519,7 @@ export default function CensusView({
                       PEMBAYARAN
                     </th>
                   </tr>
-                  <tr>
+                  <tr className="h-[18px]">
                     <th className={thClass}>1</th>
                     <th className={thClass}>2</th>
                     <th className={thClass}>3</th>
@@ -1302,7 +1535,7 @@ export default function CensusView({
                   {Array.from({ length: mKurangRowCount }).map((_, idx) => {
                     const d = currentSheet.meninggalKurang48[idx];
                     return (
-                      <tr key={`m-kurang-${idx}`}>
+                      <tr key={`m-kurang-${idx}`} className="h-[20px]">
                         <td className={tdInputCell}>
                           <input
                             type="text"
@@ -1336,7 +1569,7 @@ export default function CensusView({
                                 })
                               )
                             }
-                            className="h-full w-full bg-transparent px-1 pr-5 text-[10px] text-black focus:outline-none"
+                            className="h-full w-full bg-transparent px-1.5 pr-5 text-[10px] text-black focus:outline-none"
                           />
                           {d && (
                             <button
@@ -1407,7 +1640,7 @@ export default function CensusView({
                       </tr>
                     );
                   })}
-                  <tr>
+                  <tr className="h-[20px]">
                     <td colSpan={2} className={tdTotalClass}>
                       TOTAL
                     </td>
@@ -1446,29 +1679,29 @@ export default function CensusView({
                 </tbody>
               </table>
 
-              {/* Sub-table B: MENINGGAL SESUDAH 48 JAM */}
+              {/* Sub-table R2: MENINGGAL SESUDAH 48 JAM */}
               <table
                 aria-label="Tabel Pasien Meninggal Dunia Sesudah 48 Jam"
                 className="w-full -mt-[1px] border-collapse border border-black table-fixed"
               >
                 <colgroup>
-                  <col className="w-[9.56%]" />
-                  <col className="w-[25.43%]" />
-                  <col className="w-[3.82%]" />
-                  <col className="w-[3.82%]" />
-                  <col className="w-[3.82%]" />
-                  <col className="w-[7.65%]" />
-                  <col className="w-[4.59%]" />
-                  <col className="w-[4.59%]" />
-                  <col className="w-[4.21%]" />
-                  <col className="w-[4.21%]" />
-                  <col className="w-[5.74%]" />
-                  <col className="w-[4.21%]" />
-                  <col className="w-[18.35%]" />
+                  <col className="w-[10.00%]" />
+                  <col className="w-[26.00%]" />
+                  <col className="w-[3.80%]" />
+                  <col className="w-[3.80%]" />
+                  <col className="w-[3.80%]" />
+                  <col className="w-[7.60%]" />
+                  <col className="w-[4.60%]" />
+                  <col className="w-[4.60%]" />
+                  <col className="w-[4.20%]" />
+                  <col className="w-[4.20%]" />
+                  <col className="w-[5.60%]" />
+                  <col className="w-[4.20%]" />
+                  <col className="w-[17.60%]" />
                 </colgroup>
                 <thead>
-                  <tr>
-                    <th colSpan={13} className={`${thClass} py-1 text-[10px]`}>
+                  <tr className="h-[24px]">
+                    <th colSpan={13} className={`${thTitleClass} text-[10px]`}>
                       <div className="flex items-center justify-between px-1">
                         <span className="mx-auto pl-3">
                           PASIEN MENINGGAL DUNIA SESUDAH 48 JAM
@@ -1485,7 +1718,7 @@ export default function CensusView({
                       </div>
                     </th>
                   </tr>
-                  <tr>
+                  <tr className="h-[18px]">
                     <th rowSpan={3} className={thClass}>
                       NO. RM
                     </th>
@@ -1505,7 +1738,7 @@ export default function CensusView({
                       DIAGNOSA KELUAR
                     </th>
                   </tr>
-                  <tr>
+                  <tr className="h-[18px]">
                     <th colSpan={2} className={thClass}>
                       UMUR
                     </th>
@@ -1513,7 +1746,7 @@ export default function CensusView({
                       PEMBAYARAN
                     </th>
                   </tr>
-                  <tr>
+                  <tr className="h-[18px]">
                     <th className={thClass}>1</th>
                     <th className={thClass}>2</th>
                     <th className={thClass}>3</th>
@@ -1529,7 +1762,7 @@ export default function CensusView({
                   {Array.from({ length: mLebihRowCount }).map((_, idx) => {
                     const d = currentSheet.meninggalLebih48[idx];
                     return (
-                      <tr key={`m-lebih-${idx}`}>
+                      <tr key={`m-lebih-${idx}`} className="h-[20px]">
                         <td className={tdInputCell}>
                           <input
                             type="text"
@@ -1563,7 +1796,7 @@ export default function CensusView({
                                 })
                               )
                             }
-                            className="h-full w-full bg-transparent px-1 pr-5 text-[10px] text-black focus:outline-none"
+                            className="h-full w-full bg-transparent px-1.5 pr-5 text-[10px] text-black focus:outline-none"
                           />
                           {d && (
                             <button
@@ -1634,7 +1867,7 @@ export default function CensusView({
                       </tr>
                     );
                   })}
-                  <tr>
+                  <tr className="h-[20px]">
                     <td colSpan={2} className={tdTotalClass}>
                       TOTAL
                     </td>
@@ -1681,7 +1914,7 @@ export default function CensusView({
           <div className="mt-2.5 flex items-start gap-6">
             {/* Left: REKAPITULASI TABLE (46.2% fluid full-fit) */}
             <div className="w-[46.2%] min-w-[460px] shrink-0">
-              <div className="border border-b-0 border-black bg-white py-1 text-center font-bold text-[10px] uppercase">
+              <div className="border border-b-0 border-black bg-[#0F4ABE] py-1 text-center font-bold text-[10px] text-white uppercase">
                 REKAPITULASI
               </div>
               <table

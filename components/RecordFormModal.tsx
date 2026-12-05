@@ -149,25 +149,25 @@ export default function RecordFormModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#04123D]/65 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#04123D]/65 p-2.5 sm:p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-labelledby="modal-input-berkas-title"
     >
-      <div className="neu-card no-scrollbar w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-[28px] p-6 md:p-7">
-        <div className="flex items-start justify-between gap-4 pb-4 border-b border-[#E4E7EE]">
-          <div className="flex items-center gap-3">
-            <span className="btn-blue-3d flex h-10 w-10 items-center justify-center rounded-2xl text-white">
-              <FilePlus2 className="h-5 w-5" aria-hidden="true" />
+      <div className="neu-card no-scrollbar w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-[22px] sm:rounded-[28px] p-4 sm:p-6 md:p-7">
+        <div className="flex items-start justify-between gap-3 sm:gap-4 pb-3.5 sm:pb-4 border-b border-[#E4E7EE]">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+            <span className="btn-blue-3d flex h-9 w-9 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-2xl text-white">
+              <FilePlus2 className="h-4 w-4 sm:h-5 sm:w-5" aria-hidden="true" />
             </span>
-            <div>
+            <div className="min-w-0">
               <h2
                 id="modal-input-berkas-title"
-                className="font-heading text-lg font-bold text-[#0A1638]"
+                className="font-heading text-base sm:text-lg font-bold text-[#0A1638] leading-snug"
               >
                 Input Berkas Rekam Medis (Assembling)
               </h2>
-              <p className="text-xs text-[#5C647D]">
+              <p className="text-[11px] sm:text-xs text-[#5C647D]">
                 Catat berkas rawat inap yang kembali ke ruang RM dan periksa kelengkapan formulirnya.
               </p>
             </div>
@@ -176,7 +176,7 @@ export default function RecordFormModal({
             type="button"
             onClick={onClose}
             aria-label="Tutup form input berkas RM"
-            className="neu-pill-3d flex h-9 w-9 items-center justify-center rounded-full text-[#52628D] hover:text-[#0F4ABE] cursor-pointer"
+            className="neu-pill-3d flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#52628D] hover:text-[#0F4ABE] cursor-pointer"
           >
             <X className="h-4 w-4" aria-hidden="true" />
           </button>

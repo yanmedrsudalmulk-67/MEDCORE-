@@ -1,6 +1,12 @@
 export type RecordStatus = 'belum_lengkap' | 'ke_dpjp' | 'lengkap';
 
-export type AvatarKey = 'staff_rina' | 'doctor_hendra' | 'doctor_nadia' | 'doctor_budi';
+export type AvatarKey =
+  | 'staff_rina'
+  | 'doctor_hendra'
+  | 'doctor_nadia'
+  | 'doctor_budi'
+  | 'doctor_hijrah'
+  | 'doctor_niko';
 
 export type CensusClass = '1' | '2' | '3' | 'NON_KELAS' | '';
 export type CensusPayment = 'B' | 'K' | 'THL' | 'T' | '';
@@ -76,7 +82,14 @@ export const CENSUS_WARD_GROUPS: CensusWardGroup[] = [
   {
     id: 'group-usman',
     nama: 'Ranap Usman',
-    sheets: [{ id: 'ranap-usman', label: 'Ranap Usman', defaultTT: 16 }],
+    sheets: [
+      { id: 'ranap-usman', label: 'Ranap Usman', defaultTT: 16 },
+      {
+        id: 'ranap-usman-isolasi',
+        label: 'Ranap Usman Isolasi',
+        defaultTT: 8,
+      },
+    ],
   },
   {
     id: 'group-icu',
@@ -229,11 +242,52 @@ export interface OutpatientExpeditionRow {
   petugasInput: string;
 }
 
+export type VisitReportSheetTab = 'kunjungan_rajal_ranap' | 'kota_luar_kota';
+
+export interface VisitReportCountsRow {
+  id: string;
+  no: number;
+  label: string;
+  group: 'rajal' | 'ranap';
+  ktpKk: number;
+  tunai: number;
+  bpjs: number;
+  bankesos: number;
+  prognasTcm: number;
+  jaminan: number;
+  ketenagaKerjaan: number;
+  jaminanThl: number;
+  jasaRaharja: number;
+  mcuHaji: number;
+  lakiLaki: number;
+  perempuan: number;
+  lama: number;
+  baru: number;
+}
+
+export interface CityVisitMonthRow {
+  id: string;
+  no: number;
+  bulan: string;
+  dalamKotaL: number;
+  dalamKotaP: number;
+  luarKotaL: number;
+  luarKotaP: number;
+}
+
+export interface HospitalVisitReportsData {
+  kunjunganBulanLabel: string;
+  kunjunganRows: VisitReportCountsRow[];
+  kotaLuarKotaYear: number;
+  kotaLuarKotaRows: CityVisitMonthRow[];
+}
+
 export interface MedikaStoreState {
   records: MedicalRecordFile[];
   census: DailyCensusEntry[];
   censusSheets: DailyCensusSheet[];
   expeditionRows: OutpatientExpeditionRow[];
+  visitReports: HospitalVisitReportsData;
   wards: WardMaster[];
   doctors: DoctorMaster[];
   staff: StaffMember[];
@@ -241,4 +295,24 @@ export interface MedikaStoreState {
   activityLog: ActivityLogItem[];
 }
 
-export type ActiveTab = 'ringkasan' | 'assembling' | 'sensus' | 'ekspedisi' | 'laporan';
+export type ActiveTab =
+  | 'ringkasan'
+  | 'assembling'
+  | 'sensus'
+  | 'ekspedisi'
+  | 'laporan'
+  | 'pengaturan';
+
+export type SensusSubTab = 'harian' | 'laporan';
+
+export type CensusReportPeriodType = 'bulanan' | 'triwulan' | 'semester' | 'tahunan';
+
+export interface CensusReportPeriodSelection {
+  type: CensusReportPeriodType;
+  year: number;
+  month: number; // 1..12 (used when type === 'bulanan')
+  quarter: 1 | 2 | 3 | 4; // used when type === 'triwulan'
+  semester: 1 | 2; // used when type === 'semester'
+}
+
+
