@@ -1109,9 +1109,9 @@ export default function CensusView({
           {/* Left: PASIEN PINDAHAN (Top) & PASIEN DIPINDAHKAN (Bottom)           */}
           {/* Right: PASIEN MENINGGAL <48 JAM (Top) & >48 JAM (Bottom)            */}
           {/* =================================================================== */}
-          <div className="mt-1.5 flex items-stretch w-full">
+          <div className="mt-2.5 flex items-stretch w-full">
             {/* Left Stacked Tables: PINDAHAN & DIPINDAHKAN (50.00% width) */}
-            <div className="w-1/2 shrink-0 flex flex-col">
+            <div className="w-1/2 shrink-0 flex flex-col gap-2.5">
               {/* Sub-table L1: PASIEN PINDAHAN 24 JAM TERAKHIR */}
               <table
                 aria-label="Tabel Pasien Pindahan 24 Jam Terakhir"
@@ -1267,7 +1267,7 @@ export default function CensusView({
               {/* Sub-table L2: PASIEN DIPINDAHKAN 24 JAM TERAKHIR */}
               <table
                 aria-label="Tabel Pasien Dipindahkan 24 Jam Terakhir"
-                className="w-full -mt-[1px] border-collapse border border-black table-fixed"
+                className="w-full border-collapse border border-black table-fixed"
               >
                 <colgroup>
                   <col className="w-[10.50%]" />
@@ -1451,7 +1451,7 @@ export default function CensusView({
             </div>
 
             {/* Right Stacked Tables: MENINGGAL <48J & >48J (50.00% with -ml-[1px] shared seam) */}
-            <div className="w-[calc(50%+1px)] -ml-[1px] shrink-0 flex flex-col">
+            <div className="w-[calc(50%+1px)] -ml-[1px] shrink-0 flex flex-col gap-2.5">
               {/* Sub-table R1: MENINGGAL SEBELUM 48 JAM */}
               <table
                 aria-label="Tabel Pasien Meninggal Dunia Sebelum 48 Jam"
@@ -1682,7 +1682,7 @@ export default function CensusView({
               {/* Sub-table R2: MENINGGAL SESUDAH 48 JAM */}
               <table
                 aria-label="Tabel Pasien Meninggal Dunia Sesudah 48 Jam"
-                className="w-full -mt-[1px] border-collapse border border-black table-fixed"
+                className="w-full border-collapse border border-black table-fixed"
               >
                 <colgroup>
                   <col className="w-[10.00%]" />

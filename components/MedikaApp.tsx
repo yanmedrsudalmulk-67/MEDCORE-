@@ -6,6 +6,7 @@ import { CheckCircle2 } from 'lucide-react';
 import { getCensusSheetLabel } from '@/lib/rm-types';
 import type {
   ActiveTab,
+  AvatarKey,
   CityVisitMonthRow,
   DailyCensusEntry,
   DailyCensusSheet,
@@ -54,18 +55,25 @@ function normalizeStoredJson(saved: string): Partial<MedikaStoreState> {
   return JSON.parse(normalizedJson) as Partial<MedikaStoreState>;
 }
 
+const DOCTOR_AVATAR_BY_ID: Record<string, AvatarKey> = {
+  'doc-hijrah': 'doctor_hijrah',
+  'doc-niko': 'doctor_niko',
+  'doc-dhyniek': 'doctor_dhyniek',
+  'doc-ferry': 'doctor_ferry',
+  'doc-haris': 'doctor_haris',
+  'doc-billy': 'doctor_billy',
+  'doc-muthiah': 'doctor_muthiah',
+};
+
 function normalizeDoctorAvatars(state: MedikaStoreState): MedikaStoreState {
   let nextState = state;
   if (Array.isArray(nextState.doctors)) {
     let changed = false;
     const doctors = nextState.doctors.map((doc) => {
-      if (doc.id === 'doc-hijrah' && doc.avatarKey !== 'doctor_hijrah') {
+      const expectedAvatar = DOCTOR_AVATAR_BY_ID[doc.id];
+      if (expectedAvatar && doc.avatarKey !== expectedAvatar) {
         changed = true;
-        return { ...doc, avatarKey: 'doctor_hijrah' as const };
-      }
-      if (doc.id === 'doc-niko' && doc.avatarKey !== 'doctor_niko') {
-        changed = true;
-        return { ...doc, avatarKey: 'doctor_niko' as const };
+        return { ...doc, avatarKey: expectedAvatar };
       }
       return doc;
     });

@@ -6,7 +6,12 @@ export type AvatarKey =
   | 'doctor_nadia'
   | 'doctor_budi'
   | 'doctor_hijrah'
-  | 'doctor_niko';
+  | 'doctor_niko'
+  | 'doctor_dhyniek'
+  | 'doctor_ferry'
+  | 'doctor_haris'
+  | 'doctor_billy'
+  | 'doctor_muthiah';
 
 export type CensusClass = '1' | '2' | '3' | 'NON_KELAS' | '';
 export type CensusPayment = 'B' | 'K' | 'THL' | 'T' | '';
