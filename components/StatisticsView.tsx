@@ -3,11 +3,12 @@
 import React, { useMemo, useState } from 'react';
 import Image from 'next/image';
 import { Award, CheckCircle2, Info } from 'lucide-react';
-import type {
-  DailyCensusEntry,
-  DoctorMaster,
-  MedicalRecordFile,
-  WardMaster,
+import {
+  consolidateWardsForReporting,
+  type DailyCensusEntry,
+  type DoctorMaster,
+  type MedicalRecordFile,
+  type WardMaster,
 } from '@/lib/rm-types';
 import {
   aggregateDoctorQuality,
@@ -53,12 +54,17 @@ export default function StatisticsView({
     [activeIndicators]
   );
 
+  const consolidatedWards = useMemo(
+    () => consolidateWardsForReporting(wards),
+    [wards]
+  );
+
   const wardPoints = useMemo(() => {
-    return wards.map((w) => {
+    return consolidatedWards.map((w) => {
       const ind = calculateHospitalIndicators(census, wards, w.id);
       return { ward: w, indicators: ind };
     });
-  }, [census, wards]);
+  }, [census, wards, consolidatedWards]);
 
   const topDiagnoses = useMemo(() => aggregateTopDiagnoses(records, 10), [records]);
   const doctorQuality = useMemo(
@@ -108,8 +114,8 @@ export default function StatisticsView({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-heading text-2xl sm:text-[28px] font-bold tracking-tight text-[#0F4ABE] text-balance">
-            Statistik RS &amp; Grafik Barber-Johnson
+          <h1 className="font-heading text-2xl sm:text-[28px] font-bold tracking-tight text-black text-balance">
+            Statistik RS &amp; <span className="text-[#02499C]">Grafik Barber-Johnson</span>
           </h1>
           <p className="mt-1 text-sm text-[#5C647D]">
             Evaluasi efisiensi pengelolaan tempat tidur standar Depkes RI, 10 besar penyakit ICD-10, dan mutu kelengkapan per DPJP.
@@ -120,10 +126,10 @@ export default function StatisticsView({
           aria-label="Pilih fokus bangsal pada Grafik Barber-Johnson"
           value={selectedWardId}
           onChange={(e) => setSelectedWardId(e.target.value)}
-          className="no-print neu-pill-3d rounded-full px-4 py-2.5 text-xs font-semibold text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
+          className="no-print neu-pill-3d rounded-full px-4 py-2.5 text-xs font-semibold text-black focus:outline-none focus:ring-2 focus:ring-[#02499C] cursor-pointer"
         >
           <option value="all">Semua Bangsal (Keseluruhan RS)</option>
-          {wards.map((w) => (
+          {consolidatedWards.map((w) => (
             <option key={w.id} value={w.id}>
               {w.nama} ({w.jumlahTT} TT)
             </option>
@@ -135,17 +141,17 @@ export default function StatisticsView({
       <section className="card-blue-3d rounded-[28px] p-5 sm:p-6 text-white">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
           {/* SVG Coordinate Chart */}
-          <div className="lg:col-span-8 rounded-[22px] border border-white/25 bg-white/12 p-4 sm:p-5 shadow-[inset_0_1px_1px_rgba(255,255,255,0.28)]">
+          <div className="lg:col-span-8 rounded-[22px] border border-white/20 bg-white/8 p-4 sm:p-5">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div>
                 <h2 className="font-heading text-sm font-bold text-white">
                   Grafik Barber-Johnson (TOI vs AvLOS)
                 </h2>
-                <p className="text-[11px] text-white/80">
+                <p className="text-[11px] text-white/75">
                   Area arsiran menandakan Daerah Efisiensi Ideal Depkes RI (BOR 60–85%, AvLOS 6–9 hr, TOI 1–3 hr)
                 </p>
               </div>
-              <span className="font-mono text-xs font-semibold text-[#FACC15] tabular-nums">
+              <span className="font-mono text-xs font-semibold text-[#FDB0DC] tabular-nums">
                 Titik Aktif: TOI {activeIndicators.toi} · AvLOS {activeIndicators.avlos}
               </span>
             </div>
@@ -236,16 +242,16 @@ export default function StatisticsView({
               {/* Ideal Efficiency Region Polygon */}
               <polygon
                 points={idealPolygonPoints}
-                fill="#0F4ABE"
+                fill="#7093BD"
                 fillOpacity="0.34"
-                stroke="#FACC15"
+                stroke="#FDB0DC"
                 strokeWidth="2"
               />
               <text
                 x={mapX(2.15)}
                 y={mapY(7.4)}
                 textAnchor="middle"
-                fill="#FDE047"
+                fill="#FDB0DC"
                 fontSize="10"
                 fontWeight="600"
               >
@@ -267,8 +273,8 @@ export default function StatisticsView({
                       cx={cx}
                       cy={cy}
                       r={isActive ? 7 : 4.5}
-                      fill={isActive ? '#FACC15' : '#60A5FA'}
-                      stroke="#051B60"
+                      fill={isActive ? '#FDB0DC' : '#7093BD'}
+                      stroke="#000000"
                       strokeWidth={isActive ? 3 : 1.5}
                     />
                   </g>
@@ -280,15 +286,15 @@ export default function StatisticsView({
                 cx={mapX(activeIndicators.toi)}
                 cy={mapY(activeIndicators.avlos)}
                 r={12}
-                fill="#FACC15"
+                fill="#FDB0DC"
                 fillOpacity="0.28"
               />
               <circle
                 cx={mapX(activeIndicators.toi)}
                 cy={mapY(activeIndicators.avlos)}
                 r={6}
-                fill="#FACC15"
-                stroke="#051B60"
+                fill="#FDB0DC"
+                stroke="#000000"
                 strokeWidth="3"
               />
 
@@ -318,16 +324,16 @@ export default function StatisticsView({
           </div>
 
           {/* Right Physical 3D White Interpretation Card */}
-          <div className="neu-card lg:col-span-4 rounded-[22px] p-5 text-[#0A1638] flex flex-col justify-between h-full">
+          <div className="neu-card lg:col-span-4 rounded-[22px] p-5 text-black flex flex-col justify-between h-full">
             <div>
-              <div className="flex items-center gap-2 text-xs font-semibold text-[#0F4ABE]">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[#02499C]">
                 <Info className="h-4 w-4" aria-hidden="true" />
                 <span>Interpretasi Efisiensi</span>
               </div>
-              <h3 className="font-heading mt-2 text-xl font-bold text-[#0A1638]">
+              <h3 className="font-heading mt-2 text-xl font-bold text-black">
                 {selectedWardId === 'all'
                   ? 'Keseluruhan Rumah Sakit'
-                  : wards.find((w) => w.id === selectedWardId)?.nama ?? 'Bangsal'}
+                  : consolidatedWards.find((w) => w.id === selectedWardId)?.nama ?? 'Bangsal'}
               </h3>
               <p className="mt-1.5 text-xs text-[#5C647D] leading-relaxed">
                 {evaluation.summaryText}
@@ -336,7 +342,7 @@ export default function StatisticsView({
               <div className="mt-5 grid grid-cols-2 gap-2.5 tabular-nums">
                 <div className="neu-subcard-3d rounded-2xl p-3">
                   <p className="text-[11px] text-[#5C647D]">BOR</p>
-                  <p className="text-lg font-bold text-[#0A1638]">
+                  <p className="text-lg font-bold text-[#000000]">
                     {activeIndicators.bor}%
                   </p>
                   <p className="text-[10px] text-[#5C647D]">
@@ -345,7 +351,7 @@ export default function StatisticsView({
                 </div>
                 <div className="neu-subcard-3d rounded-2xl p-3">
                   <p className="text-[11px] text-[#5C647D]">AvLOS</p>
-                  <p className="text-lg font-bold text-[#0A1638]">
+                  <p className="text-lg font-bold text-[#000000]">
                     {activeIndicators.avlos} hr
                   </p>
                   <p className="text-[10px] text-[#5C647D]">
@@ -354,7 +360,7 @@ export default function StatisticsView({
                 </div>
                 <div className="neu-subcard-3d rounded-2xl p-3">
                   <p className="text-[11px] text-[#5C647D]">TOI</p>
-                  <p className="text-lg font-bold text-[#0A1638]">
+                  <p className="text-lg font-bold text-[#000000]">
                     {activeIndicators.toi} hr
                   </p>
                   <p className="text-[10px] text-[#5C647D]">
@@ -363,7 +369,7 @@ export default function StatisticsView({
                 </div>
                 <div className="neu-subcard-3d rounded-2xl p-3">
                   <p className="text-[11px] text-[#5C647D]">BTO / Thn</p>
-                  <p className="text-lg font-bold text-[#0A1638]">
+                  <p className="text-lg font-bold text-[#000000]">
                     {activeIndicators.btoAnnual}×
                   </p>
                   <p className="text-[10px] text-[#5C647D]">
@@ -375,7 +381,7 @@ export default function StatisticsView({
 
             <div className="mt-5 pt-4 border-t border-[#E4E7EE] flex items-center justify-between text-xs">
               <span className="text-[#5C647D]">
-                RS Total BOR: <strong className="font-mono text-[#0F4ABE]">{overallIndicators.bor}%</strong>
+                RS Total BOR: <strong className="font-mono text-[#02499C]">{overallIndicators.bor}%</strong>
               </span>
               {selectedWardId !== 'all' && (
                 <button
@@ -396,7 +402,7 @@ export default function StatisticsView({
         {/* Top 10 Diagnoses ICD-10 */}
         <section className="neu-card lg:col-span-7 rounded-[26px] p-5 sm:p-6">
           <div className="pb-4 border-b border-[#E4E7EE]">
-            <h2 className="font-heading text-base font-bold text-[#0A1638]">
+            <h2 className="font-heading text-base font-bold text-[#000000]">
               10 Besar Penyakit Rawat Inap (ICD-10)
             </h2>
             <p className="text-xs text-[#5C647D]">
@@ -411,22 +417,28 @@ export default function StatisticsView({
                 <div key={item.kode} className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <div className="flex items-center gap-2 min-w-0">
-                      <span className="font-mono text-[11px] font-semibold text-[#0F4ABE] w-5 tabular-nums">
+                      <span className="font-mono text-[11px] font-semibold text-[#02499C] w-5 tabular-nums">
                         {String(idx + 1).padStart(2, '0')}
                       </span>
-                      <span className="font-mono font-bold text-[#0A1638] shrink-0">
+                      <span className="font-mono font-bold text-black shrink-0">
                         {item.kode}
                       </span>
                       <span className="text-[#4A5472] truncate">{item.nama}</span>
                     </div>
-                    <span className="font-mono font-semibold text-[#0A1638] tabular-nums shrink-0">
+                    <span className="font-mono font-semibold text-black tabular-nums shrink-0">
                       {item.count} kasus ({item.percentage}%)
                     </span>
                   </div>
                   <div className="neu-inset-3d h-2.5 w-full rounded-full overflow-hidden">
                     <div
                       style={{ width: `${widthPct}%` }}
-                      className="h-full rounded-full bg-[#0F4ABE]"
+                      className={`h-full rounded-full ${
+                        idx === 0
+                          ? 'bg-[#FDB0DC]'
+                          : idx < 3
+                            ? 'bg-[#02499C]'
+                            : 'bg-[#7093BD]'
+                      }`}
                     />
                   </div>
                 </div>
@@ -439,14 +451,14 @@ export default function StatisticsView({
         <section className="neu-card lg:col-span-5 rounded-[26px] p-5 sm:p-6">
           <div className="flex items-center justify-between gap-2 pb-4 border-b border-[#E4E7EE]">
             <div>
-              <h2 className="font-heading text-base font-bold text-[#0A1638]">
+              <h2 className="font-heading text-base font-bold text-[#000000]">
                 Kelengkapan Berkas per DPJP
               </h2>
               <p className="text-xs text-[#5C647D]">
                 Evaluasi ketepatan pengisian catatan medis dokter penanggung jawab.
               </p>
             </div>
-            <Award className="h-5 w-5 text-[#0F4ABE]" aria-hidden="true" />
+            <Award className="h-5 w-5 text-[#02499C]" aria-hidden="true" />
           </div>
 
           <div className="mt-4 space-y-3">

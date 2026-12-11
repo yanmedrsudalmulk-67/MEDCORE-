@@ -3,9 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev -p 3006",
+    "dev": "next dev -p 4004",
     "build": "next build",
-    "start": "next start -p 3006",
+    "start": "next start -p 4004 -H 0.0.0.0",
     "lint": "eslint .",
     "clean": "next clean"
   },
@@ -17,6 +17,7 @@
     "clsx": "^2.1.1",
     "lucide-react": "^0.553.0",
     "motion": "^12.23.24",
+    "mysql2": "^3.26.1",
     "next": "^15.4.9",
     "postcss": "^8.5.6",
     "react": "^19.2.1",

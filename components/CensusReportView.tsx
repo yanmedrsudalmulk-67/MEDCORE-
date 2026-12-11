@@ -19,12 +19,15 @@ import {
   MONTH_SHORT_NAMES_ID,
   aggregateCensusReport,
   formatIdDecimal,
+  getLocalCurrentMonthYear,
+  getLocalTodayIso,
 } from '@/lib/rm-calculations';
 
 interface CensusReportViewProps {
   census: DailyCensusEntry[];
   censusSheets: DailyCensusSheet[];
   wards: WardMaster[];
+  onPeriodChange?: (period: CensusReportPeriodSelection) => void;
 }
 
 const PERIOD_TYPE_TABS: Array<{ id: CensusReportPeriodType; label: string }> = [
@@ -58,9 +61,10 @@ function getInitialPeriodSelection(
     if (e.tanggal && e.tanggal.length >= 7) dates.push(e.tanggal);
   }
   dates.sort((a, b) => b.localeCompare(a));
-  const latest = dates[0] ?? '2026-12-01';
-  const year = Number(latest.slice(0, 4)) || 2026;
-  const month = Number(latest.slice(5, 7)) || 12;
+  const fallbackMonthYear = getLocalCurrentMonthYear();
+  const latest = dates[0] ?? getLocalTodayIso();
+  const year = Number(latest.slice(0, 4)) || fallbackMonthYear.year;
+  const month = Number(latest.slice(5, 7)) || fallbackMonthYear.month;
   const quarter = (Math.floor((month - 1) / 3) + 1) as 1 | 2 | 3 | 4;
   const semester = (month <= 6 ? 1 : 2) as 1 | 2;
 
@@ -77,6 +81,7 @@ export default function CensusReportView({
   census,
   censusSheets,
   wards,
+  onPeriodChange,
 }: CensusReportViewProps) {
   const [period, setPeriod] = useState<CensusReportPeriodSelection>(() =>
     getInitialPeriodSelection(census, censusSheets)
@@ -85,6 +90,10 @@ export default function CensusReportView({
   const [pickerYear, setPickerYear] = useState<number>(period.year);
   const [calMotionPhase, setCalMotionPhase] = useState<'a' | 'b' | null>(null);
   const pickerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    onPeriodChange?.(period);
+  }, [period, onPeriodChange]);
 
   useEffect(() => {
     function handleOutside(event: MouseEvent) {
@@ -186,15 +195,15 @@ export default function CensusReportView({
   }
 
   const thBlueBase =
-    'border border-white/35 bg-[#0F4ABE] text-white font-bold select-none align-middle text-center';
+    'border border-white/35 bg-[#02499C] text-white font-bold select-none align-middle text-center';
   const thBlueVertical =
-    'border border-white/35 bg-[#0F4ABE] text-white font-bold select-none align-middle text-center px-1 py-2.5';
+    'border border-white/35 bg-[#02499C] text-white font-bold select-none align-middle text-center px-1 py-2.5';
   const thIndexBlue =
-    'border border-white/35 bg-[#0B3BA0] text-white font-bold font-mono text-[10px] py-1 text-center tabular-nums select-none';
+    'border border-white/35 bg-[#01397A] text-white font-bold font-mono text-[10px] py-1 text-center tabular-nums select-none';
   const tdData =
-    'border border-black px-1.5 py-1.5 text-center font-mono text-[11px] xl:text-xs text-[#0A1638] tabular-nums';
+    'border border-black px-1.5 py-1.5 text-center font-mono text-[11px] xl:text-xs text-[#000000] tabular-nums';
   const tdTotal =
-    'border border-black bg-[#D6E4FF] px-1.5 py-2 text-center font-mono text-[11px] xl:text-xs font-bold text-[#0A1638] tabular-nums';
+    'border border-black bg-[#E5EDF5] px-1.5 py-2 text-center font-mono text-[11px] xl:text-xs font-bold text-[#000000] tabular-nums';
 
   const yearGrid = [pickerYear - 2, pickerYear - 1, pickerYear, pickerYear + 1];
 
@@ -203,7 +212,7 @@ export default function CensusReportView({
       {/* Page Title & Top-Right Period Picker + Actions */}
       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3.5 sm:gap-4">
         <div>
-          <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-[#0F4ABE] leading-tight text-balance">
+          <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-[#02499C] leading-tight text-balance">
             LAPORAN SENSUS RAWAT INAP
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-[#5C647D]">
@@ -226,7 +235,7 @@ export default function CensusReportView({
               aria-expanded={pickerOpen}
               aria-haspopup="dialog"
               aria-label={`Pilih periode laporan sensus rawat inap, saat ini ${report.periodMeta.label}`}
-              className="period-cal-trigger btn-blue-3d inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4ABE] focus-visible:ring-offset-2"
+              className="period-cal-trigger btn-blue-3d inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-bold text-white cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#02499C] focus-visible:ring-offset-2"
             >
               <Calendar
                 data-cal-motion={calMotionPhase ?? undefined}
@@ -265,8 +274,8 @@ export default function CensusReportView({
                         onClick={() => handleSwitchPeriodType(tab.id)}
                         className={`rounded-xl px-2 py-1.5 text-[11px] font-bold transition-all cursor-pointer ${
                           active
-                            ? 'bg-[#0F4ABE] text-white shadow-xs'
-                            : 'text-[#475569] hover:text-[#0F4ABE]'
+                            ? 'bg-[#02499C] text-white shadow-xs'
+                            : 'text-[#475569] hover:text-[#02499C]'
                         }`}
                       >
                         {tab.label}
@@ -281,18 +290,18 @@ export default function CensusReportView({
                     type="button"
                     onClick={() => setPickerYear((y) => Math.max(2020, y - 1))}
                     aria-label="Tahun sebelumnya"
-                    className="neu-pill-3d flex h-7 w-7 items-center justify-center rounded-full text-[#0A1638] hover:text-[#0F4ABE] cursor-pointer"
+                    className="neu-pill-3d flex h-7 w-7 items-center justify-center rounded-full text-[#000000] hover:text-[#02499C] cursor-pointer"
                   >
                     <ChevronLeft className="h-4 w-4" aria-hidden="true" />
                   </button>
-                  <span className="font-heading text-sm font-bold text-[#0A1638] tabular-nums">
+                  <span className="font-heading text-sm font-bold text-[#000000] tabular-nums">
                     Tahun {pickerYear}
                   </span>
                   <button
                     type="button"
                     onClick={() => setPickerYear((y) => Math.min(2035, y + 1))}
                     aria-label="Tahun berikutnya"
-                    className="neu-pill-3d flex h-7 w-7 items-center justify-center rounded-full text-[#0A1638] hover:text-[#0F4ABE] cursor-pointer"
+                    className="neu-pill-3d flex h-7 w-7 items-center justify-center rounded-full text-[#000000] hover:text-[#02499C] cursor-pointer"
                   >
                     <ChevronRight className="h-4 w-4" aria-hidden="true" />
                   </button>
@@ -318,7 +327,7 @@ export default function CensusReportView({
                           className={`relative flex items-center justify-center rounded-xl py-2 text-xs font-semibold transition-all cursor-pointer ${
                             isSelected
                               ? 'btn-blue-3d text-white font-bold'
-                              : 'bg-[#F4F6FB] text-[#0A1638] hover:bg-[#E5EEFF] hover:text-[#0F4ABE]'
+                              : 'bg-[#F4F6FB] text-[#000000] hover:bg-[#E5EEFF] hover:text-[#02499C]'
                           }`}
                         >
                           <span>{shortMonth}</span>
@@ -326,7 +335,7 @@ export default function CensusReportView({
                             <span
                               aria-hidden="true"
                               className={`absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full ${
-                                isSelected ? 'bg-[#FACC15]' : 'bg-[#0F4ABE]'
+                                isSelected ? 'bg-[#FDB0DC]' : 'bg-[#02499C]'
                               }`}
                             />
                           )}
@@ -351,7 +360,7 @@ export default function CensusReportView({
                           className={`flex flex-col items-start rounded-xl px-3 py-2.5 text-left transition-all cursor-pointer ${
                             isSelected
                               ? 'btn-blue-3d text-white'
-                              : 'bg-[#F4F6FB] text-[#0A1638] hover:bg-[#E5EEFF] hover:text-[#0F4ABE]'
+                              : 'bg-[#F4F6FB] text-[#000000] hover:bg-[#E5EEFF] hover:text-[#02499C]'
                           }`}
                         >
                           <span className="text-xs font-bold">{q.label}</span>
@@ -383,7 +392,7 @@ export default function CensusReportView({
                           className={`flex flex-col items-start rounded-xl px-3 py-3 text-left transition-all cursor-pointer ${
                             isSelected
                               ? 'btn-blue-3d text-white'
-                              : 'bg-[#F4F6FB] text-[#0A1638] hover:bg-[#E5EEFF] hover:text-[#0F4ABE]'
+                              : 'bg-[#F4F6FB] text-[#000000] hover:bg-[#E5EEFF] hover:text-[#02499C]'
                           }`}
                         >
                           <span className="text-xs font-bold">{s.label}</span>
@@ -414,7 +423,7 @@ export default function CensusReportView({
                           className={`relative flex items-center justify-between rounded-xl px-3 py-2.5 text-xs font-bold transition-all cursor-pointer ${
                             isSelected
                               ? 'btn-blue-3d text-white'
-                              : 'bg-[#F4F6FB] text-[#0A1638] hover:bg-[#E5EEFF] hover:text-[#0F4ABE]'
+                              : 'bg-[#F4F6FB] text-[#000000] hover:bg-[#E5EEFF] hover:text-[#02499C]'
                           }`}
                         >
                           <span>Tahun {y}</span>
@@ -422,7 +431,7 @@ export default function CensusReportView({
                             <span
                               aria-hidden="true"
                               className={`h-2 w-2 rounded-full ${
-                                isSelected ? 'bg-[#FACC15]' : 'bg-[#0F4ABE]'
+                                isSelected ? 'bg-[#FDB0DC]' : 'bg-[#02499C]'
                               }`}
                             />
                           )}
@@ -434,7 +443,7 @@ export default function CensusReportView({
 
                 <div className="mt-3 flex items-center justify-between border-t border-[#E6E8EE] pt-2.5 text-[10px] text-[#5C647D]">
                   <span>Durasi Periode (t):</span>
-                  <span className="font-mono font-bold text-[#0F4ABE] tabular-nums">
+                  <span className="font-mono font-bold text-[#02499C] tabular-nums">
                     {report.periodMeta.periodDays} hari kalender
                   </span>
                 </div>
@@ -447,17 +456,17 @@ export default function CensusReportView({
       {/* Main Excel-Style Official Recap Worksheet Card */}
       <div className="rounded-[18px] border-2 border-black bg-white p-2.5 sm:p-4 shadow-sm">
         {/* Top Period Banner matching reference sheet */}
-        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#0F4ABE] pb-2">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#02499C] pb-2">
           <p className="font-heading text-xs sm:text-sm font-extrabold tracking-wide text-[#DC2626] uppercase">
             {report.periodMeta.bannerLabel}
           </p>
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-[#475569]">
-            <span className="rounded-md bg-[#EEF4FF] px-2 py-0.5 font-semibold text-[#0F4ABE]">
+            <span className="rounded-md bg-[#EEF4FF] px-2 py-0.5 font-semibold text-[#02499C]">
               {report.recordedDatesCount > 0
                 ? `${report.recordedDatesCount} hari sensus tercatat`
                 : 'Belum ada input sensus pada periode ini'}
             </span>
-            <span className="font-mono tabular-nums text-[#0A1638]">
+            <span className="font-mono tabular-nums text-[#000000]">
               t = {report.periodMeta.periodDays} hr · TT = {report.totalTT}
             </span>
           </div>
@@ -628,9 +637,9 @@ export default function CensusReportView({
               {report.rows.map((row) => (
                 <tr
                   key={row.wardId}
-                  className="bg-white even:bg-[#F9FBFF] hover:bg-[#EAF1FF] transition-colors"
+                  className="bg-white even:bg-[#F9FBFF] hover:bg-[#EAF0F7] transition-colors"
                 >
-                  <td className="border border-black px-2.5 py-1.5 text-left text-[11px] xl:text-xs font-bold text-[#0A1638] uppercase whitespace-nowrap">
+                  <td className="border border-black px-2.5 py-1.5 text-left text-[11px] xl:text-xs font-bold text-[#000000] uppercase whitespace-nowrap">
                     {row.wardName}
                   </td>
                   <td className={tdData}>{row.pasienAwal}</td>
@@ -659,7 +668,7 @@ export default function CensusReportView({
 
             <tfoot>
               <tr>
-                <td className="border border-black bg-[#D6E4FF] px-2.5 py-2 text-center text-xs font-extrabold tracking-wide text-[#0A1638] uppercase">
+                <td className="border border-black bg-[#E5EDF5] px-2.5 py-2 text-center text-xs font-extrabold tracking-wide text-[#000000] uppercase">
                   JUMLAH
                 </td>
                 <td className={tdTotal}>{report.totals.pasienAwal}</td>
@@ -707,10 +716,10 @@ export default function CensusReportView({
             >
               <tbody>
                 <tr className="bg-[#EEF4FF]">
-                  <td className="border border-black px-2.5 py-1.5 font-bold text-[#0A1638] uppercase">
+                  <td className="border border-black px-2.5 py-1.5 font-bold text-[#000000] uppercase">
                     KET :
                   </td>
-                  <td className="border border-black px-2.5 py-1.5 text-center font-bold text-[#0A1638] w-[96px]">
+                  <td className="border border-black px-2.5 py-1.5 text-center font-bold text-[#000000] w-[96px]">
                     TT
                   </td>
                   <td className="border border-black px-2.5 py-1.5 text-center font-mono text-sm font-extrabold text-[#DC2626] tabular-nums w-[88px]">
@@ -728,7 +737,7 @@ export default function CensusReportView({
                 {/* Per-Ward Bed Capacity Rows synced automatically from Master Ruang Perawatan */}
                 {report.rows.map((row) => (
                   <tr key={`tt-${row.wardId}`} className="bg-white hover:bg-[#F8FAFF]">
-                    <td className="border border-black px-2.5 py-1 font-bold text-[#0A1638] uppercase text-[11px]">
+                    <td className="border border-black px-2.5 py-1 font-bold text-[#000000] uppercase text-[11px]">
                       JML TT {row.wardName}
                     </td>
                     <td className="border border-black px-2 py-1 text-center text-[10px] text-[#64748B]">
@@ -792,10 +801,10 @@ export default function CensusReportView({
           {/* Right: Compact Live Formula & Period Reference Box */}
           <div className="rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3.5 sm:p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E2E8F0] pb-2">
-              <h2 className="font-heading text-xs sm:text-sm font-bold text-[#0F4ABE] uppercase tracking-wide">
+              <h2 className="font-heading text-xs sm:text-sm font-bold text-[#02499C] uppercase tracking-wide">
                 Ringkasan Rumus &amp; Parameter Otomatis
               </h2>
-              <span className="rounded-full bg-[#0F4ABE] px-2.5 py-0.5 text-[10px] font-bold text-white">
+              <span className="rounded-full bg-[#02499C] px-2.5 py-0.5 text-[10px] font-bold text-white">
                 {report.periodMeta.label}
               </span>
             </div>
@@ -805,7 +814,7 @@ export default function CensusReportView({
                 <p className="text-[10px] font-semibold text-[#64748B] uppercase">
                   Hari Periode (t)
                 </p>
-                <p className="mt-0.5 font-mono text-sm font-bold text-[#0A1638] tabular-nums">
+                <p className="mt-0.5 font-mono text-sm font-bold text-[#000000] tabular-nums">
                   {report.periodMeta.periodDays} hari
                 </p>
               </div>
@@ -813,7 +822,7 @@ export default function CensusReportView({
                 <p className="text-[10px] font-semibold text-[#64748B] uppercase">
                   Hari Perawatan (HP)
                 </p>
-                <p className="mt-0.5 font-mono text-sm font-bold text-[#0A1638] tabular-nums">
+                <p className="mt-0.5 font-mono text-sm font-bold text-[#000000] tabular-nums">
                   {report.totals.hariPerawatan}
                 </p>
               </div>
@@ -821,7 +830,7 @@ export default function CensusReportView({
                 <p className="text-[10px] font-semibold text-[#64748B] uppercase">
                   Keluar H+M (D)
                 </p>
-                <p className="mt-0.5 font-mono text-sm font-bold text-[#0A1638] tabular-nums">
+                <p className="mt-0.5 font-mono text-sm font-bold text-[#000000] tabular-nums">
                   {report.totals.keluarHidupDanMati}
                 </p>
               </div>
@@ -829,25 +838,25 @@ export default function CensusReportView({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-[11px] text-[#334155]">
               <p>
-                <span className="font-bold text-[#0F4ABE]">BOR</span> = (HP ÷ (TT × t)) × 100%{' '}
+                <span className="font-bold text-[#02499C]">BOR</span> = (HP ÷ (TT × t)) × 100%{' '}
                 <span className="text-[#64748B]">(Ideal: 60–85%)</span>
               </p>
               <p>
-                <span className="font-bold text-[#0F4ABE]">LOS</span> = Lama Dirawat ÷ Keluar (H+M){' '}
+                <span className="font-bold text-[#02499C]">LOS</span> = Lama Dirawat ÷ Keluar (H+M){' '}
                 <span className="text-[#64748B]">(Ideal: 6–9 hr)</span>
               </p>
               <p>
-                <span className="font-bold text-[#0F4ABE]">TOI</span> = ((TT × t) − HP) ÷ Keluar (H+M){' '}
+                <span className="font-bold text-[#02499C]">TOI</span> = ((TT × t) − HP) ÷ Keluar (H+M){' '}
                 <span className="text-[#64748B]">(Ideal: 1–3 hr)</span>
               </p>
               <p>
-                <span className="font-bold text-[#0F4ABE]">BTO</span> = Keluar (H+M) ÷ Jumlah TT
+                <span className="font-bold text-[#02499C]">BTO</span> = Keluar (H+M) ÷ Jumlah TT
               </p>
               <p>
-                <span className="font-bold text-[#0F4ABE]">NDR</span> = (Mati ≥48j ÷ Keluar H+M) × 100%
+                <span className="font-bold text-[#02499C]">NDR</span> = (Mati ≥48j ÷ Keluar H+M) × 100%
               </p>
               <p>
-                <span className="font-bold text-[#0F4ABE]">GDR</span> = (Total Mati ÷ Keluar H+M) × 100%
+                <span className="font-bold text-[#02499C]">GDR</span> = (Total Mati ÷ Keluar H+M) × 100%
               </p>
             </div>
           </div>

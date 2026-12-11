@@ -72,6 +72,56 @@
     0 8px 16px -6px rgba(0, 0, 0, 0.1);
 }
 
+/* Tactile 3D neumorphic mini-card floating cleanly on palette backdrops */
+.neu-card-on-blue {
+  background: linear-gradient(155deg, #FFFFFF 0%, #F7FAFE 62%, #EBF1F8 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    inset 0 2.5px 3px rgba(255, 255, 255, 1),
+    inset 2px 2px 5px rgba(255, 255, 255, 0.9),
+    inset 0 -4px 7px rgba(2, 73, 156, 0.14),
+    inset -2px -2px 5px rgba(0, 0, 0, 0.08),
+    -3px -3px 10px rgba(112, 147, 189, 0.28),
+    5px 8px 18px -2px rgba(0, 0, 0, 0.26),
+    0 2px 5px rgba(0, 0, 0, 0.14);
+  transition: transform 150ms ease, box-shadow 150ms ease;
+  transform: translateZ(0);
+}
+
+.neu-card-on-blue:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 2.5px 3px rgba(255, 255, 255, 1),
+    inset 2px 2px 5px rgba(255, 255, 255, 0.92),
+    inset 0 -4px 8px rgba(2, 73, 156, 0.18),
+    inset -2px -2px 5px rgba(0, 0, 0, 0.08),
+    -4px -4px 12px rgba(112, 147, 189, 0.35),
+    6px 12px 22px -2px rgba(0, 0, 0, 0.32),
+    0 3px 6px rgba(0, 0, 0, 0.18);
+}
+
+/* Tactile 3D Pastel Rose Pink (#FDB0DC) mini-card floating cleanly on Cobalt Blue (#02499C) */
+.pink-card-on-blue {
+  background: linear-gradient(155deg, #FDB0DC 0%, #FA9FD3 65%, #F68EC9 100%);
+  border: 1.5px solid rgba(255, 255, 255, 0.88);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.65),
+    inset 0 -3px 6px rgba(173, 62, 126, 0.22),
+    0 8px 18px -4px rgba(0, 0, 0, 0.26),
+    0 2px 5px rgba(0, 0, 0, 0.14);
+  transition: transform 150ms ease, box-shadow 150ms ease;
+  transform: translateZ(0);
+}
+
+.pink-card-on-blue:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.72),
+    inset 0 -3px 7px rgba(173, 62, 126, 0.26),
+    0 12px 22px -3px rgba(0, 0, 0, 0.32),
+    0 3px 6px rgba(0, 0, 0, 0.18);
+}
+
 /* Tactile raised 3D pure-white button / floating badge with crisp contrast on neutral gray */
 .neu-pill-3d {
   background: linear-gradient(180deg, #FFFFFF 0%, #FAFAFA 100%);
@@ -101,34 +151,109 @@
     inset -2px -2px 5px rgba(255, 255, 255, 0.85);
 }
 
-/* Solid Image-2 Cobalt Royal Blue (#0F4ABE) 3D Physical Card (optimized GPU shadows) */
+/* Deep Cobalt Blue (#02499C) 3D Physical Card */
 .card-blue-3d {
-  background-color: #0F4ABE;
-  border: 2px solid rgba(255, 255, 255, 0.95);
+  background-color: #02499C;
+  border: 2px solid rgba(255, 255, 255, 0.92);
   box-shadow:
-    inset 0 2px 3px rgba(255, 255, 255, 0.28),
-    inset 0 -4px 8px rgba(4, 24, 84, 0.32),
-    0 18px 34px -12px rgba(15, 74, 190, 0.38);
+    inset 0 2px 3px rgba(255, 255, 255, 0.25),
+    inset 0 -4px 8px rgba(0, 0, 0, 0.32),
+    0 18px 34px -12px rgba(2, 73, 156, 0.36);
   transform: translateZ(0);
 }
 
-/* Tactile solid #0F4ABE Royal Blue 3D button */
+/* Pastel Rose Pink (#FDB0DC) 3D Physical Card */
+.card-pink-3d {
+  background: linear-gradient(155deg, #FDB0DC 0%, #F99DD2 100%);
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.55),
+    inset 0 -4px 8px rgba(173, 62, 126, 0.2),
+    0 16px 30px -12px rgba(253, 176, 220, 0.55);
+  transform: translateZ(0);
+}
+
+/* Steel Periwinkle Blue (#7093BD) 3D Physical Card */
+.card-steel-3d {
+  background: linear-gradient(155deg, #7093BD 0%, #5B7FA9 100%);
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.34),
+    inset 0 -4px 8px rgba(2, 41, 90, 0.24),
+    0 16px 30px -12px rgba(112, 147, 189, 0.45);
+  transform: translateZ(0);
+}
+
+/* Deep Cobalt Blue (#02499C) 3D Physical Card (legacy alias) */
+.card-black-3d {
+  background-color: #02499C;
+  border: 2px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    inset 0 2px 3px rgba(255, 255, 255, 0.25),
+    inset 0 -4px 8px rgba(0, 0, 0, 0.32),
+    0 18px 34px -12px rgba(2, 73, 156, 0.36);
+  transform: translateZ(0);
+}
+
+/* Tactile solid Deep Cobalt (#02499C) 3D button */
 .btn-blue-3d {
-  background-color: #0F4ABE;
+  background-color: #02499C;
   border: 1px solid rgba(255, 255, 255, 0.36);
   box-shadow:
-    inset 0 2px 2px rgba(255, 255, 255, 0.36),
-    inset 0 -3px 5px rgba(5, 25, 86, 0.3),
-    0 10px 20px -6px rgba(15, 74, 190, 0.42);
+    inset 0 2px 2px rgba(255, 255, 255, 0.32),
+    inset 0 -3px 5px rgba(0, 0, 0, 0.3),
+    0 10px 20px -6px rgba(2, 73, 156, 0.4);
   transition: transform 140ms ease, background-color 140ms ease;
 }
 
 .btn-blue-3d:hover {
-  background-color: #0B3BA0;
+  background-color: #01397A;
   transform: translateY(-1.5px);
 }
 
 .btn-blue-3d:active {
+  transform: translateY(1px);
+}
+
+/* Tactile Pastel Rose Pink (#FDB0DC) 3D button */
+.btn-pink-3d {
+  background-color: #FDB0DC;
+  color: #000000;
+  border: 1px solid rgba(0, 0, 0, 0.12);
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.55),
+    inset 0 -3px 5px rgba(173, 62, 126, 0.2),
+    0 10px 20px -6px rgba(253, 176, 220, 0.55);
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+
+.btn-pink-3d:hover {
+  background-color: #FA9AD1;
+  transform: translateY(-1.5px);
+}
+
+.btn-pink-3d:active {
+  transform: translateY(1px);
+}
+
+/* Tactile Deep Cobalt Blue (#02499C) 3D button (legacy alias) */
+.btn-black-3d {
+  background-color: #02499C;
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.36);
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.32),
+    inset 0 -3px 5px rgba(0, 0, 0, 0.3),
+    0 10px 20px -6px rgba(2, 73, 156, 0.4);
+  transition: transform 140ms ease, background-color 140ms ease;
+}
+
+.btn-black-3d:hover {
+  background-color: #01397A;
+  transform: translateY(-1.5px);
+}
+
+.btn-black-3d:active {
   transform: translateY(1px);
 }
 
@@ -140,29 +265,30 @@
   border: 1px solid rgba(255, 255, 255, 0.62);
   box-shadow:
     inset 0 1.5px 2px rgba(255, 255, 255, 0.85),
-    0 2px 8px rgba(15, 74, 190, 0.14);
+    0 2px 8px rgba(2, 73, 156, 0.16);
   will-change: transform;
 }
 
-/* Flat solid golden-yellow/orange active menu pill matching #REKAM MEDIS (#FACC15) with crisp dark navy text */
+/* Active menu pill in Pastel Rose Pink (#FDB0DC) with crisp black text (#000000) */
+.nav-active-pink-pill,
 .nav-active-orange-pill {
-  background-color: #FACC15;
-  color: #0A1638;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.16);
+  background-color: #FDB0DC;
+  color: #000000;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
   will-change: transform;
 }
 
-/* Flat solid golden-yellow/orange button (#FACC15) with crisp dark navy text (#0A1638) on blue background (#0F4ABE) */
+/* Pastel Rose Pink (#FDB0DC) CTA button with crisp black text (#000000) */
 .btn-orange-on-blue {
-  background-color: #FACC15;
-  color: #0A1638;
+  background-color: #FDB0DC;
+  color: #000000;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
   transition: transform 160ms ease, background-color 160ms ease, box-shadow 180ms ease;
 }
 
 .btn-orange-on-blue:hover {
-  background-color: #EAB308;
-  color: #0A1638;
+  background-color: #FA9AD1;
+  color: #000000;
   transform: translateY(-1.5px);
   box-shadow: 0 7px 16px -2px rgba(0, 0, 0, 0.24);
 }
@@ -943,6 +1069,7 @@ svg.lucide-plus:hover {
   .kpi-icon-pop3d,
   .kpi-icon-shadow,
   .kpi-card-jelly,
+  .btn-jelly,
   .nav-pill-jelly,
   .period-cal-svg path,
   svg.lucide,
@@ -1021,6 +1148,36 @@ svg.lucide-plus:hover {
 .kpi-card-jelly[data-jelly-phase='b'] {
   animation: kpi-card-jelly-b 950ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
   will-change: transform;
+}
+
+.btn-jelly {
+  transform-origin: center center;
+}
+
+.btn-blue-3d.btn-jelly:hover,
+.btn-blue-3d.btn-jelly:active {
+  transform: none;
+}
+
+.btn-jelly[data-jelly-phase='a'] {
+  animation: kpi-card-jelly-a 950ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+  will-change: transform;
+}
+
+.btn-jelly[data-jelly-phase='b'] {
+  animation: kpi-card-jelly-b 950ms cubic-bezier(0.25, 0.46, 0.45, 0.94) both;
+  will-change: transform;
+}
+
+.select-no-arrow {
+  appearance: none;
+  -webkit-appearance: none;
+  -moz-appearance: none;
+  background-image: none;
+}
+
+.select-no-arrow::-ms-expand {
+  display: none;
 }
 
 .tabular-nums {

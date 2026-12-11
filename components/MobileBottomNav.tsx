@@ -9,16 +9,27 @@ import {
   ClipboardCheck,
   ClipboardList,
   FileSpreadsheet,
+  HeartPulse,
   LayoutDashboard,
   Settings,
+  ShieldCheck,
 } from 'lucide-react';
-import type { ActiveTab, SensusSubTab } from '@/lib/rm-types';
+import type {
+  ActiveTab,
+  KlpcmSubTab,
+  LaporanSubTab,
+  SensusSubTab,
+} from '@/lib/rm-types';
 
 interface MobileBottomNavProps {
   activeTab: ActiveTab;
   onSelectTab: (tab: ActiveTab) => void;
+  klpcmSubTab: KlpcmSubTab;
+  onSelectKlpcmSubTab: (subTab: KlpcmSubTab) => void;
   sensusSubTab: SensusSubTab;
   onSelectSensusSubTab: (subTab: SensusSubTab) => void;
+  laporanSubTab: LaporanSubTab;
+  onSelectLaporanSubTab: (subTab: LaporanSubTab) => void;
 }
 
 const MOBILE_NAV_ITEMS: Array<{
@@ -35,8 +46,8 @@ const MOBILE_NAV_ITEMS: Array<{
   },
   {
     id: 'assembling',
-    label: 'Assembling',
-    fullLabel: 'Assembling',
+    label: 'KLPCM',
+    fullLabel: 'KLPCM',
     icon: ClipboardCheck,
   },
   {
@@ -65,35 +76,86 @@ const MOBILE_NAV_ITEMS: Array<{
   },
 ];
 
-const SENSUS_MOBILE_SUBMENUS: Array<{
-  id: SensusSubTab;
-  label: string;
-  description: string;
-  icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
-}> = [
+type MobileSubMenuKey = 'assembling' | 'sensus' | 'laporan';
+
+const MOBILE_SUBMENU_GROUPS: Record<
+  MobileSubMenuKey,
   {
-    id: 'harian',
-    label: 'Sensus Harian Rawat Inap',
-    description: 'Input harian tiap ruang rawat inap',
-    icon: ClipboardList,
+    title: string;
+    items: Array<{
+      id: string;
+      label: string;
+      description: string;
+      icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
+    }>;
+  }
+> = {
+  assembling: {
+    title: 'Pilih Menu KLPCM',
+    items: [
+      {
+        id: 'monitoring',
+        label: 'Monitoring & Rekap KLPCM',
+        description: 'Rekap otomatis kelengkapan RME & Status Data RME SIMRS',
+        icon: ClipboardCheck,
+      },
+      {
+        id: 'optimus',
+        label: 'Mutu RM (OPTIMUS)',
+        description: 'Review Pulang, Review RM, 24 Jam & kirim ke OPTIMUS',
+        icon: ShieldCheck,
+      },
+    ],
   },
-  {
-    id: 'laporan',
-    label: 'Laporan Sensus Rawat Inap',
-    description: 'Rekap 21 kolom & BOR, LOS, TOI, BTO, NDR, GDR',
-    icon: FileSpreadsheet,
+  sensus: {
+    title: 'Pilih Menu Sensus',
+    items: [
+      {
+        id: 'harian',
+        label: 'Sensus Harian Rawat Inap',
+        description: 'Input harian tiap ruang rawat inap',
+        icon: ClipboardList,
+      },
+      {
+        id: 'laporan',
+        label: 'Laporan Sensus Rawat Inap',
+        description: 'Rekap 21 kolom & BOR, LOS, TOI, BTO, NDR, GDR',
+        icon: FileSpreadsheet,
+      },
+    ],
   },
-];
+  laporan: {
+    title: 'Pilih Menu Laporan',
+    items: [
+      {
+        id: 'kunjungan',
+        label: 'Laporan Kunjungan & Wilayah',
+        description: 'Kunjungan Rajal/Ranap & pasien Kota vs Luar Kota',
+        icon: BarChart3,
+      },
+      {
+        id: 'penyakit',
+        label: '10 Besar Penyakit & Kematian',
+        description: 'Top 10 ICD-10 Ranap, Rajal, IGD & Kematian SIMRS',
+        icon: HeartPulse,
+      },
+    ],
+  },
+};
 
 type JellyPhase = 'a' | 'b';
 
 export default function MobileBottomNav({
   activeTab,
   onSelectTab,
+  klpcmSubTab,
+  onSelectKlpcmSubTab,
   sensusSubTab,
   onSelectSensusSubTab,
+  laporanSubTab,
+  onSelectLaporanSubTab,
 }: MobileBottomNavProps) {
-  const [sensusMenuOpen, setSensusMenuOpen] = useState(false);
+  const [openSubMenu, setOpenSubMenu] = useState<MobileSubMenuKey | null>(null);
   const [sliderRect, setSliderRect] = useState<{
     left: number;
     width: number;
@@ -113,11 +175,11 @@ export default function MobileBottomNav({
         navContainerRef.current &&
         !navContainerRef.current.contains(event.target as Node)
       ) {
-        setSensusMenuOpen(false);
+        setOpenSubMenu(null);
       }
     }
     function handleEscape(event: KeyboardEvent) {
-      if (event.key === 'Escape') setSensusMenuOpen(false);
+      if (event.key === 'Escape') setOpenSubMenu(null);
     }
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('keydown', handleEscape);
@@ -169,39 +231,51 @@ export default function MobileBottomNav({
         ref={navContainerRef}
         className="pointer-events-auto relative mx-auto max-w-[560px]"
       >
-        {sensusMenuOpen && (
+        {openSubMenu && (
           <div
             role="menu"
-            aria-label="Submenu Sensus Rawat Inap"
-            className="neu-card absolute bottom-[calc(100%+10px)] left-1/2 -translate-x-1/2 w-[min(310px,calc(100vw-1.5rem))] rounded-[22px] p-2 space-y-1 z-50"
+            aria-label={MOBILE_SUBMENU_GROUPS[openSubMenu].title}
+            className="neu-card absolute bottom-[calc(100%+10px)] left-1/2 -translate-x-1/2 w-[min(320px,calc(100vw-1.5rem))] rounded-[22px] p-2 space-y-1 z-50"
           >
             <p className="px-3 pt-1 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#5C647D]">
-              Pilih Menu Sensus
+              {MOBILE_SUBMENU_GROUPS[openSubMenu].title}
             </p>
-            {SENSUS_MOBILE_SUBMENUS.map((sub) => {
+            {MOBILE_SUBMENU_GROUPS[openSubMenu].items.map((sub) => {
               const SubIcon = sub.icon;
+              const currentSubId =
+                openSubMenu === 'assembling'
+                  ? klpcmSubTab
+                  : openSubMenu === 'sensus'
+                  ? sensusSubTab
+                  : laporanSubTab;
               const isSubActive =
-                activeTab === 'sensus' && sensusSubTab === sub.id;
+                activeTab === openSubMenu && currentSubId === sub.id;
               return (
                 <button
                   key={sub.id}
                   type="button"
                   role="menuitem"
                   onClick={() => {
-                    onSelectSensusSubTab(sub.id);
-                    setSensusMenuOpen(false);
+                    if (openSubMenu === 'assembling') {
+                      onSelectKlpcmSubTab(sub.id as KlpcmSubTab);
+                    } else if (openSubMenu === 'sensus') {
+                      onSelectSensusSubTab(sub.id as SensusSubTab);
+                    } else {
+                      onSelectLaporanSubTab(sub.id as LaporanSubTab);
+                    }
+                    setOpenSubMenu(null);
                   }}
                   className={`flex w-full min-h-[48px] items-center gap-2.5 rounded-2xl px-3 py-2 text-left transition-all cursor-pointer ${
                     isSubActive
-                      ? 'bg-[#EAF1FF] text-[#0F4ABE]'
-                      : 'text-[#0A1638] hover:bg-[#F3F6FC]'
+                      ? 'bg-[#EAF0F7] text-[#02499C]'
+                      : 'text-black hover:bg-[#F5F7FA]'
                   }`}
                 >
                   <span
                     className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
                       isSubActive
-                        ? 'bg-[#0F4ABE] text-white'
-                        : 'bg-[#EEF2FA] text-[#0F4ABE]'
+                        ? 'bg-[#02499C] text-white'
+                        : 'bg-[#FDEBF5] text-black'
                     }`}
                   >
                     <SubIcon className="h-4 w-4" aria-hidden={true} />
@@ -216,7 +290,7 @@ export default function MobileBottomNav({
                   </span>
                   {isSubActive && (
                     <Check
-                      className="h-4 w-4 text-[#0F4ABE] shrink-0"
+                      className="h-4 w-4 text-[#02499C] shrink-0"
                       aria-hidden="true"
                     />
                   )}
@@ -226,7 +300,7 @@ export default function MobileBottomNav({
           </div>
         )}
 
-        <div className="rounded-[24px] border border-white/30 bg-[#0F4ABE]/96 p-1.5 shadow-[0_14px_30px_-6px_rgba(9,35,102,0.52),inset_0_1.5px_2px_rgba(255,255,255,0.34)] backdrop-blur-md">
+        <div className="rounded-[24px] border border-white/25 bg-[#02499C]/95 p-1.5 shadow-[0_14px_30px_-6px_rgba(2,73,156,0.52),inset_0_1.5px_2px_rgba(255,255,255,0.25)] backdrop-blur-md">
           <div ref={gridRef} className="relative grid grid-cols-6 items-center gap-0.5">
             {sliderRect.ready && (
               <motion.div
@@ -245,7 +319,7 @@ export default function MobileBottomNav({
                 <div
                   data-nav-jelly-pill="mobile"
                   data-jelly-phase={jellyPhase ?? undefined}
-                  className="nav-active-orange-pill nav-pill-jelly h-full w-full rounded-[18px]"
+                  className="nav-active-pink-pill nav-pill-jelly h-full w-full rounded-[18px]"
                 />
               </motion.div>
             )}
@@ -253,7 +327,11 @@ export default function MobileBottomNav({
             {MOBILE_NAV_ITEMS.map((item) => {
               const Icon = item.icon;
               const isActive = activeTab === item.id;
-              const isSensus = item.id === 'sensus';
+              const hasSubMenu =
+                item.id === 'assembling' ||
+                item.id === 'sensus' ||
+                item.id === 'laporan';
+              const subKey = hasSubMenu ? (item.id as MobileSubMenuKey) : null;
               return (
                 <button
                   key={item.id}
@@ -262,21 +340,21 @@ export default function MobileBottomNav({
                   }}
                   type="button"
                   onClick={() => {
-                    if (isSensus) {
-                      setSensusMenuOpen((prev) => !prev);
+                    if (subKey) {
+                      setOpenSubMenu((prev) => (prev === subKey ? null : subKey));
                     } else {
-                      setSensusMenuOpen(false);
+                      setOpenSubMenu(null);
                       onSelectTab(item.id);
                     }
                   }}
-                  aria-expanded={isSensus ? sensusMenuOpen : undefined}
-                  aria-haspopup={isSensus ? 'menu' : undefined}
+                  aria-expanded={subKey ? openSubMenu === subKey : undefined}
+                  aria-haspopup={subKey ? 'menu' : undefined}
                   aria-current={isActive ? 'page' : undefined}
                   aria-label={item.fullLabel}
-                  className={`relative z-10 flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-[18px] px-1 py-1.5 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+                  className={`relative z-10 flex min-h-[50px] flex-col items-center justify-center gap-1 rounded-[18px] px-1 py-1.5 transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FDB0DC] ${
                     isActive
-                      ? `text-[#0A1638] ${
-                          !sliderRect.ready ? 'nav-active-orange-pill' : ''
+                      ? `text-black ${
+                          !sliderRect.ready ? 'nav-active-pink-pill' : ''
                         }`
                       : 'text-white/75 hover:text-white active:bg-white/10'
                   }`}
@@ -286,7 +364,7 @@ export default function MobileBottomNav({
                   </span>
                   <span
                     className={`text-[10px] sm:text-[11px] leading-none tracking-tight whitespace-nowrap ${
-                      isActive ? 'font-extrabold text-[#0A1638]' : 'font-medium text-white/80'
+                      isActive ? 'font-extrabold text-black' : 'font-medium text-white/80'
                     }`}
                   >
                     {item.label}

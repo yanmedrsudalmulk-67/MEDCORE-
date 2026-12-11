@@ -1,6 +1,10 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
-import type { MedikaStoreState } from './rm-types';
+import {
+  normalizeExpeditionPoliName,
+  type MedikaStoreState,
+  type OptimusRekamMedisBundle,
+} from './rm-types';
 import { INITIAL_MEDIKA_STATE } from './rm-seed';
 
 export interface StoreReadResult {
@@ -39,7 +43,11 @@ export function resolveStoreFilePath(): string {
 function normalizeLegacyText(rawJson: string): string {
   return rawJson
     .replace(/Siti Nuraini/g, 'Siti Hindun')
-    .replace(/Siti Hindun, A\.Md\.PK/g, 'Siti Hindun, A.Md.Kes');
+    .replace(/Siti Hindun, A\.Md\.PK/g, 'Siti Hindun, S.Tr')
+    .replace(/Siti Hindun, A\.Md\.Kes/g, 'Siti Hindun, S.Tr')
+    .replace(/"Koordinator RM"/g, '"Ka. Unit RM"')
+    .replace(/"Ranap Khadijah Dewasa"/g, '"Ranap Khadijah"')
+    .replace(/"Ranap Khadijah Bayi"/g, '"Ruang Perinatologi"');
 }
 
 const LEGACY_WARD_REMAP: Record<string, string> = {
@@ -67,8 +75,8 @@ function ensureUsmanIsolasiWard(state: MedikaStoreState): MedikaStoreState {
   const isolasiWard = {
     id: 'ranap-usman-isolasi',
     nama: 'Ranap Usman Isolasi',
-    kelas: 'Non Kelas · Isolasi',
-    jumlahTT: 8,
+    kelas: 'Isolasi · Non Kelas',
+    jumlahTT: 6,
   };
   const nextWards = [...state.wards];
   const usmanIdx = nextWards.findIndex((w) => w.id === 'ranap-usman');
@@ -124,12 +132,20 @@ export function normalizeStoreState(raw: unknown): MedikaStoreState | null {
 
   return migrateLegacyMasters({
     records: obj.records,
+    deletedSimrsNoRawat: Array.isArray(obj.deletedSimrsNoRawat)
+      ? obj.deletedSimrsNoRawat.filter((v): v is string => typeof v === 'string' && v.trim() !== '')
+      : undefined,
     census: obj.census,
     censusSheets: Array.isArray(obj.censusSheets)
       ? obj.censusSheets
       : INITIAL_MEDIKA_STATE.censusSheets,
     expeditionRows: Array.isArray(obj.expeditionRows)
-      ? obj.expeditionRows
+      ? obj.expeditionRows.map((row) => ({
+          ...row,
+          namaPoli:
+            normalizeExpeditionPoliName(row.namaPoli) ||
+            (row.namaPoli ?? ''),
+        }))
       : INITIAL_MEDIKA_STATE.expeditionRows,
     visitReports:
       obj.visitReports &&
@@ -138,13 +154,55 @@ export function normalizeStoreState(raw: unknown): MedikaStoreState | null {
       Array.isArray(obj.visitReports.kotaLuarKotaRows)
         ? obj.visitReports
         : INITIAL_MEDIKA_STATE.visitReports,
+    ...(Array.isArray(obj.manualVisitReportRowKeys) &&
+    obj.manualVisitReportRowKeys.some(
+      (v) => typeof v === 'string' && v.trim() !== ''
+    )
+      ? {
+          manualVisitReportRowKeys: obj.manualVisitReportRowKeys.filter(
+            (v): v is string => typeof v === 'string' && v.trim() !== ''
+          ),
+        }
+      : {}),
+    ...(Array.isArray(obj.manualCityVisitKeys) &&
+    obj.manualCityVisitKeys.some(
+      (v) => typeof v === 'string' && v.trim() !== ''
+    )
+      ? {
+          manualCityVisitKeys: obj.manualCityVisitKeys.filter(
+            (v): v is string => typeof v === 'string' && v.trim() !== ''
+          ),
+        }
+      : {}),
+    ...(obj.optimusBundles &&
+    typeof obj.optimusBundles === 'object' &&
+    !Array.isArray(obj.optimusBundles) &&
+    Object.keys(obj.optimusBundles).length > 0
+      ? {
+          optimusBundles: obj.optimusBundles as Record<
+            string,
+            OptimusRekamMedisBundle
+          >,
+        }
+      : {}),
     wards: obj.wards,
     doctors: Array.isArray(obj.doctors)
       ? obj.doctors
       : INITIAL_MEDIKA_STATE.doctors,
-    staff: Array.isArray(obj.staff) ? obj.staff : INITIAL_MEDIKA_STATE.staff,
+    staff: Array.isArray(obj.staff)
+      ? obj.staff
+          .filter((s) => s.id !== 'staff-dedi' && s.id !== 'staff-rina')
+          .map((s) =>
+            s.id === 'staff-siti'
+              ? { ...s, nama: 'Siti Hindun, S.Tr', role: 'Ka. Unit RM' as const }
+              : s
+          )
+      : INITIAL_MEDIKA_STATE.staff,
     activeStaffId:
-      typeof obj.activeStaffId === 'string' && obj.activeStaffId.trim()
+      typeof obj.activeStaffId === 'string' &&
+      obj.activeStaffId.trim() &&
+      obj.activeStaffId !== 'staff-dedi' &&
+      obj.activeStaffId !== 'staff-rina'
         ? obj.activeStaffId
         : INITIAL_MEDIKA_STATE.activeStaffId,
     activityLog: Array.isArray(obj.activityLog)

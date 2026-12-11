@@ -1,21 +1,44 @@
-import type {
-  CensusDipindahkanPatientRow,
-  CensusKeluarPatientRow,
-  CensusMasukPatientRow,
-  CensusMeninggalPatientRow,
-  CensusReportPeriodSelection,
-  ChecklistItem,
-  CityVisitMonthRow,
-  DailyCensusEntry,
-  DailyCensusSheet,
-  DoctorMaster,
-  MedicalRecordFile,
-  OutpatientExpeditionRow,
-  RecordStatus,
-  VisitReportCountsRow,
-  WardMaster,
+import {
+  KLPCM_ELEMENTS_META,
+  KLPCM_TUPOKSI_META,
+  REPORTING_WARD_GROUPS,
+  TOP_DISEASE_RANAP_ROOMS,
+  expandReportingWardChildIds,
+  getRecordDoctorName,
+  getRecordServiceType,
+  getReportingRecordUnitName,
+  resolveReportingWardId,
+  type CensusDipindahkanPatientRow,
+  type CensusKeluarPatientRow,
+  type CensusMasukPatientRow,
+  type CensusMeninggalPatientRow,
+  type CensusReportPeriodSelection,
+  type ChecklistItem,
+  type CityVisitMonthRow,
+  type DailyCensusEntry,
+  type DailyCensusSheet,
+  type DoctorMaster,
+  type HospitalVisitReportsData,
+  type KlpcmServiceType,
+  type KlpcmTupoksi,
+  type MedicalRecordFile,
+  type OutpatientExpeditionRow,
+  type RecordStatus,
+  type RmePatientAuditRow,
+  type RmeServiceScope,
+  type RmeServiceSummary,
+  type TopDiseaseCategory,
+  type TopDiseaseRoomSummary,
+  type TopDiseaseRow,
+  type TopDiseasesCategorySummary,
+  type TopDiseasesReportPayload,
+  type VisitReportCountsRow,
+  type WardMaster,
 } from './rm-types';
-import { OUTPATIENT_POLI_OPTIONS } from './rm-types';
+import {
+  OUTPATIENT_POLI_OPTIONS,
+  getCensusPaymentRecapBucket,
+} from './rm-types';
 
 const MS_PER_DAY = 86_400_000;
 
@@ -89,21 +112,25 @@ export function deriveRecordStatus(
 
 export interface AssemblingKPIs {
   totalRecords: number;
+  unauditedCount: number; // SIMRS queue waiting for RM physical/audit verification
   incompleteCount: number;
   dpjpCount: number;
   completeCount: number;
-  klpcmRate: number; // % of records NOT yet complete (incomplete + ke_dpjp)
-  completenessRate: number; // % of records complete
+  klpcmRate: number; // % of audited records NOT yet complete (incomplete + ke_dpjp)
+  completenessRate: number; // % of audited records complete
   onTimeCount: number;
   onTimeRate: number; // % returned <= 2 days
   avgReturnDays: number;
 }
 
 export function calculateAssemblingKPIs(records: MedicalRecordFile[]): AssemblingKPIs {
-  const totalRecords = records.length;
+  const auditedRecords = records.filter((rec) => rec.status !== 'belum_diaudit');
+  const unauditedCount = records.length - auditedRecords.length;
+  const totalRecords = auditedRecords.length;
   if (totalRecords === 0) {
     return {
       totalRecords: 0,
+      unauditedCount,
       incompleteCount: 0,
       dpjpCount: 0,
       completeCount: 0,
@@ -121,7 +148,7 @@ export function calculateAssemblingKPIs(records: MedicalRecordFile[]): Assemblin
   let onTimeCount = 0;
   let totalReturnDays = 0;
 
-  for (const rec of records) {
+  for (const rec of auditedRecords) {
     if (rec.status === 'lengkap') completeCount += 1;
     else if (rec.status === 'ke_dpjp') dpjpCount += 1;
     else incompleteCount += 1;
@@ -134,6 +161,7 @@ export function calculateAssemblingKPIs(records: MedicalRecordFile[]): Assemblin
   const notComplete = incompleteCount + dpjpCount;
   return {
     totalRecords,
+    unauditedCount,
     incompleteCount,
     dpjpCount,
     completeCount,
@@ -204,14 +232,16 @@ export function calculateHospitalIndicators(
   wards: WardMaster[],
   filterWardId?: string
 ): HospitalIndicators {
-  const targetWards =
+  const filterIdSet =
     filterWardId && filterWardId !== 'all'
-      ? wards.filter((w) => w.id === filterWardId)
-      : wards;
-  const filteredEntries =
-    filterWardId && filterWardId !== 'all'
-      ? entries.filter((e) => e.ruangId === filterWardId)
-      : entries;
+      ? new Set(expandReportingWardChildIds(filterWardId))
+      : null;
+  const targetWards = filterIdSet
+    ? wards.filter((w) => filterIdSet.has(w.id))
+    : wards;
+  const filteredEntries = filterIdSet
+    ? entries.filter((e) => filterIdSet.has(e.ruangId))
+    : entries;
 
   const wardTTMap = new Map(targetWards.map((w) => [w.id, Math.max(0, w.jumlahTT)]));
   const totalTT = targetWards.reduce((sum, w) => sum + Math.max(0, w.jumlahTT), 0);
@@ -569,10 +599,11 @@ function summarizePaymentSection(
   let payT = 0;
 
   for (const r of rows) {
-    if (r.pembayaran === 'B') payB += 1;
-    else if (r.pembayaran === 'K') payK += 1;
-    else if (r.pembayaran === 'THL') payTHL += 1;
-    else if (r.pembayaran === 'T') payT += 1;
+    const bucket = getCensusPaymentRecapBucket(r.pembayaran);
+    if (bucket === 'B') payB += 1;
+    else if (bucket === 'K') payK += 1;
+    else if (bucket === 'THL') payTHL += 1;
+    else if (bucket === 'T') payT += 1;
   }
 
   return { ...base, payB, payK, payTHL, payT };
@@ -901,6 +932,36 @@ export function filterCensusByPeriod(
   periodKey: string
 ): DailyCensusEntry[] {
   return entries.filter((entry) => entry.tanggal.startsWith(periodKey));
+}
+
+export function filterRecordsByDateRange(
+  records: MedicalRecordFile[],
+  startDate: string,
+  endDate: string
+): MedicalRecordFile[] {
+  return records.filter((rec) => {
+    const returnDate = (rec.tglKembaliRM || '').slice(0, 10);
+    const dischargeDate = (rec.tglPulang || '').slice(0, 10);
+    const inReturn =
+      returnDate.length === 10 &&
+      returnDate >= startDate &&
+      returnDate <= endDate;
+    const inDischarge =
+      dischargeDate.length === 10 &&
+      dischargeDate >= startDate &&
+      dischargeDate <= endDate;
+    return inReturn || inDischarge;
+  });
+}
+
+export function filterCensusByDateRange(
+  entries: DailyCensusEntry[],
+  startDate: string,
+  endDate: string
+): DailyCensusEntry[] {
+  return entries.filter(
+    (entry) => entry.tanggal >= startDate && entry.tanggal <= endDate
+  );
 }
 
 export function getAvailablePeriodKeys(
@@ -1237,7 +1298,7 @@ export function aggregateCensusReport(
     wardDateSets.set(e.ruangId, set);
   }
 
-  const rows: CensusReportWardRow[] = wards.map((ward) => {
+  const rawRows: CensusReportWardRow[] = wards.map((ward) => {
     const dates = Array.from(wardDateSets.get(ward.id) ?? []).sort((a, b) =>
       a.localeCompare(b)
     );
@@ -1398,6 +1459,45 @@ export function aggregateCensusReport(
       pasienSisa,
     };
   });
+
+  const mergedRowsMap = new Map<string, CensusReportWardRow>();
+  for (const r of rawRows) {
+    const group = REPORTING_WARD_GROUPS[r.wardId];
+    const targetId = group?.id ?? r.wardId;
+    const existing = mergedRowsMap.get(targetId);
+    if (!existing) {
+      mergedRowsMap.set(targetId, {
+        ...r,
+        wardId: targetId,
+        wardName: group?.nama ?? r.wardName,
+        wardKelas: group?.kelas ?? r.wardKelas,
+      });
+    } else {
+      existing.jumlahTT += r.jumlahTT;
+      existing.activeDaysCount = Math.max(existing.activeDaysCount, r.activeDaysCount);
+      existing.pasienAwal += r.pasienAwal;
+      existing.pasienMasuk += r.pasienMasuk;
+      existing.pasienPindahan += r.pasienPindahan;
+      existing.pasienDipindahkan += r.pasienDipindahkan;
+      existing.pasienKeluarHidup += r.pasienKeluarHidup;
+      existing.pasienMati += r.pasienMati;
+      existing.matiKurang48L += r.matiKurang48L;
+      existing.matiKurang48P += r.matiKurang48P;
+      existing.matiLebih48L += r.matiLebih48L;
+      existing.matiLebih48P += r.matiLebih48P;
+      existing.keluarHidupDanMati += r.keluarHidupDanMati;
+      existing.lamaDirawat += r.lamaDirawat;
+      existing.masukKeluarHariSama += r.masukKeluarHariSama;
+      existing.hariPerawatan += r.hariPerawatan;
+      existing.kelasVip += r.kelasVip;
+      existing.kelas1 += r.kelas1;
+      existing.kelas2 += r.kelas2;
+      existing.kelas3 += r.kelas3;
+      existing.nonKelas += r.nonKelas;
+      existing.pasienSisa += r.pasienSisa;
+    }
+  }
+  const rows: CensusReportWardRow[] = Array.from(mergedRowsMap.values());
 
   const totals: CensusReportTotals = {
     pasienAwal: rows.reduce((s, r) => s + r.pasienAwal, 0),
@@ -1578,5 +1678,1319 @@ export function calculateCityVisitTotals(
 
   return totals;
 }
+
+export function getLocalTodayIso(now: Date = new Date()): string {
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  const day = String(now.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function getLocalDateTimeSql(now: Date = new Date()): string {
+  const datePart = getLocalTodayIso(now);
+  const hh = String(now.getHours()).padStart(2, '0');
+  const mm = String(now.getMinutes()).padStart(2, '0');
+  const ss = String(now.getSeconds()).padStart(2, '0');
+  return `${datePart} ${hh}:${mm}:${ss}`;
+}
+
+export function getLocalCurrentMonthYear(now: Date = new Date()): {
+  year: number;
+  month: number;
+  monthLabel: string;
+  upperMonthYearLabel: string;
+} {
+  const year = now.getFullYear();
+  const month = now.getMonth() + 1;
+  const monthLabel = MONTH_NAMES_ID[month - 1] ?? 'Desember';
+  return {
+    year,
+    month,
+    monthLabel,
+    upperMonthYearLabel: `${monthLabel.toUpperCase()} ${year}`,
+  };
+}
+
+export interface MonthlyTimelinessPoint {
+  month: string;
+  rate: number;
+  total: number;
+}
+
+export function calculateMonthlyTimelinessTrend(
+  records: MedicalRecordFile[],
+  monthsBack = 7,
+  now: Date = new Date()
+): MonthlyTimelinessPoint[] {
+  const safeCount = Math.max(1, monthsBack);
+  const buckets = new Map<string, { onTime: number; total: number }>();
+
+  for (const rec of records) {
+    const key = (rec.tglKembaliRM || rec.tglPulang || '').slice(0, 7);
+    if (!/^\d{4}-\d{2}$/.test(key)) continue;
+    const entry = buckets.get(key) ?? { onTime: 0, total: 0 };
+    entry.total += 1;
+    if (isReturnOnTime(rec.tglPulang, rec.tglKembaliRM)) {
+      entry.onTime += 1;
+    }
+    buckets.set(key, entry);
+  }
+
+  const points: MonthlyTimelinessPoint[] = [];
+  for (let offset = safeCount - 1; offset >= 0; offset -= 1) {
+    const d = new Date(now.getFullYear(), now.getMonth() - offset, 1);
+    const y = d.getFullYear();
+    const m = d.getMonth() + 1;
+    const periodKey = formatPeriodKey(y, m);
+    const agg = buckets.get(periodKey);
+    const total = agg?.total ?? 0;
+    const rate = total > 0 ? Math.round(((agg?.onTime ?? 0) / total) * 100) : 0;
+    points.push({
+      month: MONTH_SHORT_NAMES_ID[m - 1] ?? String(m),
+      rate,
+      total,
+    });
+  }
+  return points;
+}
+
+export function calculateReturnSpeedSeries(
+  records: MedicalRecordFile[],
+  maxPoints = 11
+): number[] {
+  if (records.length === 0) return [];
+  const sorted = [...records].sort((a, b) =>
+    (a.tglKembaliRM || a.tglPulang).localeCompare(b.tglKembaliRM || b.tglPulang)
+  );
+  return sorted
+    .slice(-Math.max(1, maxPoints))
+    .map((r) => calculateReturnDays(r.tglPulang, r.tglKembaliRM));
+}
+
+export const DAY_NAMES_ID = [
+  'Minggu',
+  'Senin',
+  'Selasa',
+  'Rabu',
+  'Kamis',
+  'Jumat',
+  'Sabtu',
+] as const;
+
+export function formatRealtimeIndonesianDateTime(
+  now: Date = new Date()
+): {
+  dayName: string;
+  dateLabel: string;
+  timeLabel: string;
+  fullLabel: string;
+} {
+  const dayName = DAY_NAMES_ID[now.getDay()] ?? 'Minggu';
+  const day = String(now.getDate()).padStart(2, '0');
+  const monthName = MONTH_NAMES_ID[now.getMonth()] ?? 'Desember';
+  const year = now.getFullYear();
+  const hours = String(now.getHours()).padStart(2, '0');
+  const minutes = String(now.getMinutes()).padStart(2, '0');
+  const seconds = String(now.getSeconds()).padStart(2, '0');
+  const dateLabel = `${dayName}, ${day} ${monthName} ${year}`;
+  const timeLabel = `${hours}:${minutes}:${seconds} WIB`;
+  return {
+    dayName,
+    dateLabel,
+    timeLabel,
+    fullLabel: `${dateLabel} · ${timeLabel}`,
+  };
+}
+
+const KLPCM_ELEMENT_BY_ID = new Map(KLPCM_ELEMENTS_META.map((e) => [e.id, e]));
+
+const LEGACY_ELEMENT_FALLBACK_IDS: Record<string, string[]> = {
+  identitas_pasien: ['ringkasan_masuk'],
+  ttv_lengkap: ['asuhan_keperawatan'],
+  asesmen_awal_keperawatan: ['asuhan_keperawatan'],
+  anamnesa: ['asesmen_awal'],
+  pemeriksaan_fisik: ['cppt_ttd', 'asesmen_awal'],
+  diagnosa_icd10: ['resume_medis'],
+  terapi_tindakan: ['resume_medis'],
+  resume_status_pulang: ['resume_medis', 'cppt_ttd'],
+  informed_consent: ['informed_consent'],
+};
+
+const KLPCM_CORE_ELEMENT_IDS = KLPCM_ELEMENTS_META.filter((e) => !e.conditional).map(
+  (e) => e.id
+);
+
+const KLPCM_DOCTOR_CORE_ELEMENT_IDS = KLPCM_ELEMENTS_META.filter(
+  (e) => e.tupoksi === 'dokter' && !e.conditional
+).map((e) => e.id);
+
+export function resolveChecklistTupoksi(item: ChecklistItem): KlpcmTupoksi {
+  if (item.tupoksi) return item.tupoksi;
+  const meta = KLPCM_ELEMENT_BY_ID.get(item.id);
+  if (meta) return meta.tupoksi;
+  if (item.category === 'Administrasi') {
+    return item.id === 'informed_consent' ? 'dokter' : 'pendaftaran';
+  }
+  if (item.category === 'Keperawatan') return 'perawat_bidan';
+  return 'dokter';
+}
+
+export function getRecordElementStatus(
+  rec: MedicalRecordFile,
+  elementId: string
+): { evaluated: boolean; completed: boolean } {
+  const direct = rec.checklist.find((c) => c.id === elementId);
+  if (direct) {
+    if (elementId === 'informed_consent' && !direct.required) {
+      return { evaluated: false, completed: false };
+    }
+    return { evaluated: true, completed: direct.completed };
+  }
+  const fallbackIds = LEGACY_ELEMENT_FALLBACK_IDS[elementId] ?? [];
+  for (const fbId of fallbackIds) {
+    const found = rec.checklist.find((c) => c.id === fbId);
+    if (found) {
+      if (elementId === 'informed_consent' && !found.required) {
+        return { evaluated: false, completed: false };
+      }
+      return { evaluated: true, completed: found.completed };
+    }
+  }
+  if (elementId === 'diagnosa_icd10') {
+    const hasIcd = Boolean(rec.diagnosaKode && rec.diagnosaKode.trim() && rec.diagnosaKode.trim() !== '-');
+    return { evaluated: true, completed: hasIcd };
+  }
+  return {
+    evaluated: elementId !== 'informed_consent',
+    completed: false,
+  };
+}
+
+export function isRecordTupoksiComplete(
+  rec: MedicalRecordFile,
+  tupoksi: KlpcmTupoksi
+): boolean {
+  const items = rec.checklist.filter(
+    (c) => resolveChecklistTupoksi(c) === tupoksi && c.required
+  );
+  if (items.length === 0) return true;
+  return items.every((c) => c.completed);
+}
+
+export function getMissingChecklistItems(rec: MedicalRecordFile): ChecklistItem[] {
+  return rec.checklist.filter((c) => c.required && !c.completed);
+}
+
+/**
+ * Enforces JakSIMPUS rule: max 31-day date window for KLPCM audit queries.
+ * If start > end, snaps start to end. If range > maxDays, shifts start forward.
+ */
+export function clampKlpcmDateRange(
+  startIso: string,
+  endIso: string,
+  maxDays = 31
+): { startDate: string; endDate: string; wasClamped: boolean } {
+  const safeEnd = /^\d{4}-\d{2}-\d{2}$/.test(endIso)
+    ? endIso
+    : getLocalTodayIso();
+  const safeStart = /^\d{4}-\d{2}-\d{2}$/.test(startIso) ? startIso : safeEnd;
+  if (safeStart > safeEnd) {
+    return { startDate: safeEnd, endDate: safeEnd, wasClamped: true };
+  }
+  const endMs = Date.parse(`${safeEnd}T00:00:00Z`);
+  const startMs = Date.parse(`${safeStart}T00:00:00Z`);
+  const diffDays = Math.round((endMs - startMs) / MS_PER_DAY) + 1;
+  if (diffDays <= maxDays) {
+    return { startDate: safeStart, endDate: safeEnd, wasClamped: false };
+  }
+  const clampedStartMs = endMs - (maxDays - 1) * MS_PER_DAY;
+  const clampedStart = new Date(clampedStartMs).toISOString().slice(0, 10);
+  return { startDate: clampedStart, endDate: safeEnd, wasClamped: true };
+}
+
+export interface KlpcmIndicatorStat {
+  elementId: string;
+  label: string;
+  shortLabel: string;
+  tupoksi: KlpcmTupoksi;
+  conditional: boolean;
+  evaluatedCount: number;
+  completedCount: number;
+  missingCount: number;
+  percentage: number | null;
+}
+
+export interface KlpcmTupoksiSummaryRow {
+  tupoksi: KlpcmTupoksi;
+  label: string;
+  penanggungJawab: string;
+  totalRecords: number;
+  completeRecords: number;
+  incompleteRecords: number;
+  percentage: number;
+  indicators: KlpcmIndicatorStat[];
+}
+
+export function aggregateKlpcmByTupoksi(
+  records: MedicalRecordFile[]
+): KlpcmTupoksiSummaryRow[] {
+  const auditedRecords = records.filter((rec) => rec.status !== 'belum_diaudit');
+  return KLPCM_TUPOKSI_META.map((meta) => {
+    const totalRecords = auditedRecords.length;
+    const completeRecords = auditedRecords.filter((rec) =>
+      isRecordTupoksiComplete(rec, meta.id)
+    ).length;
+    const incompleteRecords = Math.max(0, totalRecords - completeRecords);
+    const percentage =
+      totalRecords > 0 ? round1((completeRecords / totalRecords) * 100) : 0;
+
+    const indicators: KlpcmIndicatorStat[] = KLPCM_ELEMENTS_META.filter(
+      (el) => el.tupoksi === meta.id
+    ).map((el) => {
+      let evaluatedCount = 0;
+      let completedCount = 0;
+      for (const rec of auditedRecords) {
+        const st = getRecordElementStatus(rec, el.id);
+        if (!st.evaluated) continue;
+        evaluatedCount += 1;
+        if (st.completed) completedCount += 1;
+      }
+      const missingCount = Math.max(0, evaluatedCount - completedCount);
+      return {
+        elementId: el.id,
+        label: el.label,
+        shortLabel: el.shortLabel,
+        tupoksi: el.tupoksi,
+        conditional: el.conditional,
+        evaluatedCount,
+        completedCount,
+        missingCount,
+        percentage:
+          evaluatedCount > 0 ? round1((completedCount / evaluatedCount) * 100) : null,
+      };
+    });
+
+    return {
+      tupoksi: meta.id,
+      label: meta.label,
+      penanggungJawab: meta.penanggungJawab,
+      totalRecords,
+      completeRecords,
+      incompleteRecords,
+      percentage,
+      indicators,
+    };
+  });
+}
+
+export interface KlpcmUnitRecapRow {
+  layanan: KlpcmServiceType;
+  ruangId: string;
+  unitNama: string;
+  totalBerkas: number;
+  lengkapCount: number;
+  klpcmCount: number;
+  persenLengkap: number;
+  onTimeRate: number;
+  elementPercentages: Record<string, number>;
+}
+
+export interface KlpcmUnitRecapResult {
+  rows: KlpcmUnitRecapRow[];
+  totalSemuaUnit: Omit<KlpcmUnitRecapRow, 'layanan' | 'ruangId'>;
+}
+
+export function aggregateKlpcmByUnit(
+  records: MedicalRecordFile[],
+  wards: WardMaster[]
+): KlpcmUnitRecapResult {
+  const auditedRecords = records.filter((rec) => rec.status !== 'belum_diaudit');
+  const wardMap = new Map(wards.map((w) => [w.id, w]));
+  const grouped = new Map<
+    string,
+    { layanan: KlpcmServiceType; ruangId: string; unitNama: string; items: MedicalRecordFile[] }
+  >();
+
+  for (const rec of auditedRecords) {
+    const layanan = getRecordServiceType(rec);
+    const reportingRuangId =
+      layanan === 'ranap' ? resolveReportingWardId(rec.ruangId) : rec.ruangId;
+    const unitNama = getReportingRecordUnitName(rec, wardMap);
+    const key = `${layanan}::${reportingRuangId || unitNama}`;
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.items.push(rec);
+    } else {
+      grouped.set(key, {
+        layanan,
+        ruangId: reportingRuangId,
+        unitNama,
+        items: [rec],
+      });
+    }
+  }
+
+  const buildElementPercentages = (items: MedicalRecordFile[]) => {
+    const map: Record<string, number> = {};
+    for (const elId of KLPCM_CORE_ELEMENT_IDS) {
+      let evaluated = 0;
+      let completed = 0;
+      for (const rec of items) {
+        const st = getRecordElementStatus(rec, elId);
+        if (!st.evaluated) continue;
+        evaluated += 1;
+        if (st.completed) completed += 1;
+      }
+      map[elId] = evaluated > 0 ? round1((completed / evaluated) * 100) : 0;
+    }
+    return map;
+  };
+
+  const serviceOrder: Record<KlpcmServiceType, number> = {
+    ranap: 0,
+    rajal: 1,
+    igd: 2,
+  };
+
+  const rows: KlpcmUnitRecapRow[] = Array.from(grouped.values())
+    .map((group) => {
+      const kpis = calculateAssemblingKPIs(group.items);
+      return {
+        layanan: group.layanan,
+        ruangId: group.ruangId,
+        unitNama: group.unitNama,
+        totalBerkas: kpis.totalRecords,
+        lengkapCount: kpis.completeCount,
+        klpcmCount: kpis.incompleteCount + kpis.dpjpCount,
+        persenLengkap: kpis.completenessRate,
+        onTimeRate: kpis.onTimeRate,
+        elementPercentages: buildElementPercentages(group.items),
+      };
+    })
+    .sort(
+      (a, b) =>
+        serviceOrder[a.layanan] - serviceOrder[b.layanan] ||
+        b.totalBerkas - a.totalBerkas ||
+        a.unitNama.localeCompare(b.unitNama)
+    );
+
+  // Weighted aggregate across all audited records (JakSIMPUS "Total semua unit" formula)
+  const overallKpis = calculateAssemblingKPIs(auditedRecords);
+  return {
+    rows,
+    totalSemuaUnit: {
+      unitNama: 'Total Semua Unit',
+      totalBerkas: overallKpis.totalRecords,
+      lengkapCount: overallKpis.completeCount,
+      klpcmCount: overallKpis.incompleteCount + overallKpis.dpjpCount,
+      persenLengkap: overallKpis.completenessRate,
+      onTimeRate: overallKpis.onTimeRate,
+      elementPercentages: buildElementPercentages(auditedRecords),
+    },
+  };
+}
+
+export interface KlpcmDoctorRecapRow {
+  dpjpId: string;
+  namaDokter: string;
+  spesialisasi: string;
+  totalBerkas: number;
+  klinisLengkapCount: number;
+  persenKlinisLengkap: number;
+  elementPercentages: Record<string, number>;
+  kunjunganInvasif: number;
+  informedConsentLengkap: number;
+  persenInformedConsent: number | null;
+}
+
+export interface KlpcmDoctorRecapResult {
+  rows: KlpcmDoctorRecapRow[];
+  totalSemuaDokter: Omit<KlpcmDoctorRecapRow, 'dpjpId' | 'spesialisasi'>;
+}
+
+export function aggregateKlpcmByDoctor(
+  records: MedicalRecordFile[],
+  doctors: DoctorMaster[]
+): KlpcmDoctorRecapResult {
+  const auditedRecords = records.filter((rec) => rec.status !== 'belum_diaudit');
+  const doctorMap = new Map(doctors.map((d) => [d.id, d]));
+  const grouped = new Map<
+    string,
+    {
+      dpjpId: string;
+      namaDokter: string;
+      spesialisasi: string;
+      items: MedicalRecordFile[];
+    }
+  >();
+
+  for (const rec of auditedRecords) {
+    const master = doctorMap.get(rec.dpjpId);
+    const namaDokter = getRecordDoctorName(rec, doctorMap);
+    const key = rec.dpjpId || namaDokter;
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.items.push(rec);
+    } else {
+      grouped.set(key, {
+        dpjpId: key,
+        namaDokter,
+        spesialisasi: master?.spesialisasi ?? 'Dokter Pemeriksa',
+        items: [rec],
+      });
+    }
+  }
+
+  const summarizeDoctorItems = (items: MedicalRecordFile[]) => {
+    const totalBerkas = items.length;
+    const klinisLengkapCount = items.filter((rec) =>
+      isRecordTupoksiComplete(rec, 'dokter')
+    ).length;
+    const persenKlinisLengkap =
+      totalBerkas > 0 ? round1((klinisLengkapCount / totalBerkas) * 100) : 0;
+
+    const elementPercentages: Record<string, number> = {};
+    for (const elId of KLPCM_DOCTOR_CORE_ELEMENT_IDS) {
+      let evaluated = 0;
+      let completed = 0;
+      for (const rec of items) {
+        const st = getRecordElementStatus(rec, elId);
+        if (!st.evaluated) continue;
+        evaluated += 1;
+        if (st.completed) completed += 1;
+      }
+      elementPercentages[elId] =
+        evaluated > 0 ? round1((completed / evaluated) * 100) : 0;
+    }
+
+    let kunjunganInvasif = 0;
+    let informedConsentLengkap = 0;
+    for (const rec of items) {
+      const st = getRecordElementStatus(rec, 'informed_consent');
+      if (!st.evaluated) continue;
+      kunjunganInvasif += 1;
+      if (st.completed) informedConsentLengkap += 1;
+    }
+
+    return {
+      totalBerkas,
+      klinisLengkapCount,
+      persenKlinisLengkap,
+      elementPercentages,
+      kunjunganInvasif,
+      informedConsentLengkap,
+      persenInformedConsent:
+        kunjunganInvasif > 0
+          ? round1((informedConsentLengkap / kunjunganInvasif) * 100)
+          : null,
+    };
+  };
+
+  const rows: KlpcmDoctorRecapRow[] = Array.from(grouped.values())
+    .map((g) => ({
+      dpjpId: g.dpjpId,
+      namaDokter: g.namaDokter,
+      spesialisasi: g.spesialisasi,
+      ...summarizeDoctorItems(g.items),
+    }))
+    .sort((a, b) => b.totalBerkas - a.totalBerkas || a.namaDokter.localeCompare(b.namaDokter));
+
+  return {
+    rows,
+    totalSemuaDokter: {
+      namaDokter: 'Total Semua Dokter',
+      ...summarizeDoctorItems(auditedRecords),
+    },
+  };
+}
+
+export interface TodayHospitalSnapshot {
+  referenceDate: string;
+  isFallbackDate: boolean;
+  totalTT: number;
+  pasienDirawat: number;
+  ttKosong: number;
+  masukHariIni: number;
+  keluarHariIni: number;
+  rajalHariIni: number;
+  igdHariIni: number;
+  wardsRecordedToday: number;
+  totalWards: number;
+}
+
+export function calculateTodayHospitalSnapshot(params: {
+  todayIso: string;
+  censusSheets: DailyCensusSheet[];
+  wards: WardMaster[];
+  expeditionRows: OutpatientExpeditionRow[];
+  records: MedicalRecordFile[];
+}): TodayHospitalSnapshot {
+  const { todayIso, censusSheets, wards, expeditionRows, records } = params;
+  const totalTT = wards.reduce((sum, w) => sum + Math.max(0, w.jumlahTT), 0);
+  const totalWards = wards.length;
+
+  const todaySheets = censusSheets.filter((s) => s.tanggal === todayIso);
+  let activeSheets = todaySheets;
+  let referenceDate = todayIso;
+  let isFallbackDate = false;
+
+  if (activeSheets.length === 0 && censusSheets.length > 0) {
+    const latestDate = censusSheets
+      .map((s) => s.tanggal)
+      .filter((d) => Boolean(d))
+      .sort((a, b) => b.localeCompare(a))[0];
+    if (latestDate) {
+      referenceDate = latestDate;
+      isFallbackDate = latestDate !== todayIso;
+      activeSheets = censusSheets.filter((s) => s.tanggal === latestDate);
+    }
+  }
+
+  let pasienDirawat = 0;
+  let masukHariIni = 0;
+  let keluarHariIni = 0;
+  const wardSetToday = new Set<string>();
+
+  for (const sheet of activeSheets) {
+    const summary = calculateCensusSheetSummary(sheet);
+    pasienDirawat += Math.max(0, summary.recap.sisaL + summary.recap.sisaP);
+    masukHariIni += summary.recap.masukL + summary.recap.masukP;
+    keluarHariIni +=
+      summary.recap.keluarHidupL +
+      summary.recap.keluarHidupP +
+      summary.recap.meninggalL +
+      summary.recap.meninggalP;
+    if (sheet.tanggal === todayIso) {
+      wardSetToday.add(sheet.ruangId);
+    }
+  }
+
+  const ttKosong = Math.max(0, totalTT - pasienDirawat);
+
+  // Combine Rajal & IGD visits on todayIso from expedition + KLPCM without double-counting
+  const rajalKeys = new Set<string>();
+  const igdKeys = new Set<string>();
+  for (const exp of expeditionRows) {
+    if (exp.tanggal !== todayIso) continue;
+    if (exp.namaPoli === 'IGD') {
+      const key =
+        exp.simrsNoRawat?.trim() ||
+        `${exp.noRM.trim().toUpperCase()}::IGD`;
+      if (key && key !== '::IGD') igdKeys.add(key);
+    } else {
+      const key =
+        exp.simrsNoRawat?.trim() ||
+        `${exp.noRM.trim().toUpperCase()}::${exp.namaPoli}`;
+      if (key && key !== '::') rajalKeys.add(key);
+    }
+  }
+  for (const rec of records) {
+    if (rec.tglPulang !== todayIso) continue;
+    const svc = getRecordServiceType(rec);
+    if (svc === 'rajal') {
+      const key =
+        rec.simrsNoRawat?.trim() ||
+        `${rec.noRM.trim().toUpperCase()}::${rec.unitNama ?? rec.ruangId}`;
+      if (key) rajalKeys.add(key);
+    } else if (svc === 'igd') {
+      const key =
+        rec.simrsNoRawat?.trim() ||
+        `${rec.noRM.trim().toUpperCase()}::IGD::${rec.id}`;
+      if (key) igdKeys.add(key);
+    }
+  }
+  const igdHariIni = igdKeys.size;
+
+  return {
+    referenceDate,
+    isFallbackDate,
+    totalTT,
+    pasienDirawat,
+    ttKosong,
+    masukHariIni,
+    keluarHariIni,
+    rajalHariIni: rajalKeys.size,
+    igdHariIni,
+    wardsRecordedToday: wardSetToday.size,
+    totalWards,
+  };
+}
+
+export interface DashboardMonthlyTrendPoint {
+  periodKey: string;
+  label: string;
+  completenessRate: number | null;
+  bor: number | null;
+  auditedCount: number;
+  hasCensus: boolean;
+}
+
+export function calculateDashboardMonthlyTrend(
+  records: MedicalRecordFile[],
+  census: DailyCensusEntry[],
+  wards: WardMaster[],
+  anchorYear: number,
+  anchorMonth: number,
+  monthsCount = 6
+): DashboardMonthlyTrendPoint[] {
+  const safeCount = Math.max(2, monthsCount);
+  const points: DashboardMonthlyTrendPoint[] = [];
+
+  for (let offset = safeCount - 1; offset >= 0; offset -= 1) {
+    const d = new Date(anchorYear, anchorMonth - 1 - offset, 1);
+    const y = d.getFullYear();
+    const m = d.getMonth() + 1;
+    const periodKey = formatPeriodKey(y, m);
+    const label = MONTH_SHORT_NAMES_ID[m - 1] ?? String(m);
+
+    const periodRecs = filterRecordsByPeriod(records, periodKey);
+    const kpis = calculateAssemblingKPIs(periodRecs);
+
+    const periodCensus = filterCensusByPeriod(census, periodKey);
+    const hasCensus = periodCensus.length > 0;
+    const indicators = hasCensus
+      ? calculateHospitalIndicators(periodCensus, wards)
+      : null;
+
+    points.push({
+      periodKey,
+      label,
+      completenessRate: kpis.totalRecords > 0 ? kpis.completenessRate : null,
+      bor: indicators ? indicators.bor : null,
+      auditedCount: kpis.totalRecords,
+      hasCensus,
+    });
+  }
+
+  return points;
+}
+
+export type DashboardTrendPeriodType = 'triwulan' | 'semester' | 'tahunan';
+
+export interface DashboardTrendSelection {
+  type: DashboardTrendPeriodType;
+  year: number;
+  quarter: 1 | 2 | 3 | 4;
+  semester: 1 | 2;
+}
+
+export interface DashboardPeriodicTrendResult {
+  points: DashboardMonthlyTrendPoint[];
+  periodLabel: string;
+  shortLabel: string;
+  startDate: string;
+  endDate: string;
+}
+
+export function calculateDashboardPeriodicTrend(
+  records: MedicalRecordFile[],
+  census: DailyCensusEntry[],
+  wards: WardMaster[],
+  selection: DashboardTrendSelection
+): DashboardPeriodicTrendResult {
+  const meta = getCensusReportPeriodMeta({
+    type: selection.type,
+    year: selection.year,
+    month: 1,
+    quarter: selection.quarter,
+    semester: selection.semester,
+  });
+
+  let startMonth = 1;
+  let endMonth = 12;
+  if (selection.type === 'triwulan') {
+    startMonth = (selection.quarter - 1) * 3 + 1;
+    endMonth = startMonth + 2;
+  } else if (selection.type === 'semester') {
+    startMonth = selection.semester === 1 ? 1 : 7;
+    endMonth = selection.semester === 1 ? 6 : 12;
+  }
+
+  const points: DashboardMonthlyTrendPoint[] = [];
+  for (let m = startMonth; m <= endMonth; m++) {
+    const periodKey = formatPeriodKey(meta.year, m);
+    const label = MONTH_SHORT_NAMES_ID[m - 1] ?? String(m);
+
+    const periodRecs = filterRecordsByPeriod(records, periodKey);
+    const kpis = calculateAssemblingKPIs(periodRecs);
+
+    const periodCensus = filterCensusByPeriod(census, periodKey);
+    const hasCensus = periodCensus.length > 0;
+    const indicators = hasCensus
+      ? calculateHospitalIndicators(periodCensus, wards)
+      : null;
+
+    points.push({
+      periodKey,
+      label,
+      completenessRate: kpis.totalRecords > 0 ? kpis.completenessRate : null,
+      bor: indicators ? indicators.bor : null,
+      auditedCount: kpis.totalRecords,
+      hasCensus,
+    });
+  }
+
+  return {
+    points,
+    periodLabel: meta.label,
+    shortLabel: meta.shortLabel,
+    startDate: meta.startDate,
+    endDate: meta.endDate,
+  };
+}
+
+export interface WardOccupancyRow {
+  wardId: string;
+  nama: string;
+  kelas: string;
+  kapasitasTT: number;
+  terisi: number;
+  kosong: number;
+  occupancyPct: number;
+  tanggalData: string | null;
+}
+
+export function calculateWardOccupancySnapshot(
+  censusSheets: DailyCensusSheet[],
+  wards: WardMaster[],
+  todayIso: string,
+  periodKey?: string,
+  dateRange?: { startDate: string; endDate: string; preferRange?: boolean }
+): WardOccupancyRow[] {
+  const rawRows: WardOccupancyRow[] = wards.map((ward) => {
+    const wardSheets = censusSheets
+      .filter((s) => s.ruangId === ward.id)
+      .sort((a, b) => b.tanggal.localeCompare(a.tanggal));
+
+    const exactToday = wardSheets.find((s) => s.tanggal === todayIso);
+    const inRange = dateRange
+      ? wardSheets.find(
+          (s) =>
+            s.tanggal >= dateRange.startDate && s.tanggal <= dateRange.endDate
+        )
+      : undefined;
+    const inPeriod = periodKey
+      ? wardSheets.find((s) => s.tanggal.startsWith(periodKey))
+      : undefined;
+    const chosen = dateRange?.preferRange
+      ? (inRange ?? null)
+      : (exactToday ?? inRange ?? inPeriod ?? wardSheets[0] ?? null);
+
+    const kapasitasTT = Math.max(0, ward.jumlahTT);
+    let terisi = 0;
+    if (chosen) {
+      const summary = calculateCensusSheetSummary(chosen);
+      terisi = Math.max(0, summary.recap.sisaL + summary.recap.sisaP);
+    }
+    const kosong = Math.max(0, kapasitasTT - terisi);
+    const occupancyPct =
+      kapasitasTT > 0
+        ? Math.min(100, round1((terisi / kapasitasTT) * 100))
+        : 0;
+
+    return {
+      wardId: ward.id,
+      nama: ward.nama,
+      kelas: ward.kelas,
+      kapasitasTT,
+      terisi,
+      kosong,
+      occupancyPct,
+      tanggalData: chosen?.tanggal ?? null,
+    };
+  });
+
+  const merged = new Map<string, WardOccupancyRow>();
+  for (const row of rawRows) {
+    const group = REPORTING_WARD_GROUPS[row.wardId];
+    const targetId = group?.id ?? row.wardId;
+    const existing = merged.get(targetId);
+    if (!existing) {
+      merged.set(targetId, {
+        ...row,
+        wardId: targetId,
+        nama: group?.nama ?? row.nama,
+        kelas: group?.kelas ?? row.kelas,
+      });
+    } else {
+      existing.kapasitasTT += row.kapasitasTT;
+      existing.terisi += row.terisi;
+      existing.kosong = Math.max(0, existing.kapasitasTT - existing.terisi);
+      existing.occupancyPct =
+        existing.kapasitasTT > 0
+          ? Math.min(100, round1((existing.terisi / existing.kapasitasTT) * 100))
+          : 0;
+      if (row.tanggalData && (!existing.tanggalData || row.tanggalData > existing.tanggalData)) {
+        existing.tanggalData = row.tanggalData;
+      }
+    }
+  }
+  return Array.from(merged.values());
+}
+
+export interface DashboardPeriodServiceSnapshot {
+  startDate: string;
+  endDate: string;
+  totalTT: number;
+  pasienDirawat: number;
+  ttKosong: number;
+  masukPeriode: number;
+  keluarPeriode: number;
+  rajalPeriode: number;
+  igdPeriode: number;
+}
+
+export function calculateDashboardPeriodServiceSnapshot(params: {
+  selection: CensusReportPeriodSelection;
+  census: DailyCensusEntry[];
+  censusSheets: DailyCensusSheet[];
+  wards: WardMaster[];
+  expeditionRows: OutpatientExpeditionRow[];
+  records: MedicalRecordFile[];
+  visitReports?: HospitalVisitReportsData;
+}): DashboardPeriodServiceSnapshot {
+  const {
+    selection,
+    census,
+    censusSheets,
+    wards,
+    expeditionRows,
+    records,
+    visitReports,
+  } = params;
+  const meta = getCensusReportPeriodMeta(selection);
+  const { startDate, endDate } = meta;
+
+  const reportSummary = aggregateCensusReport(census, censusSheets, wards, selection);
+  const occupancyRows = calculateWardOccupancySnapshot(
+    censusSheets,
+    wards,
+    '',
+    undefined,
+    { startDate, endDate, preferRange: true }
+  );
+  const hasSheetOccupancy = occupancyRows.some((r) => r.tanggalData !== null);
+  const pasienDirawat = hasSheetOccupancy
+    ? occupancyRows.reduce((sum, r) => sum + r.terisi, 0)
+    : reportSummary.totals.pasienSisa;
+  const totalTT = reportSummary.totalTT;
+  const ttKosong = Math.max(0, totalTT - pasienDirawat);
+
+  const rajalKeys = new Set<string>();
+  const igdKeys = new Set<string>();
+  for (const exp of expeditionRows) {
+    if (exp.tanggal < startDate || exp.tanggal > endDate) continue;
+    if (exp.namaPoli === 'IGD') {
+      const key =
+        exp.simrsNoRawat?.trim() ||
+        `${exp.tanggal}::${exp.noRM.trim().toUpperCase()}::IGD`;
+      if (key && !key.endsWith('::IGD')) igdKeys.add(key);
+    } else {
+      const key =
+        exp.simrsNoRawat?.trim() ||
+        `${exp.tanggal}::${exp.noRM.trim().toUpperCase()}::${exp.namaPoli}`;
+      if (key && !key.endsWith('::')) rajalKeys.add(key);
+    }
+  }
+  for (const rec of records) {
+    const recDate = (rec.tglPulang || '').slice(0, 10);
+    if (recDate < startDate || recDate > endDate) continue;
+    const svc = getRecordServiceType(rec);
+    if (svc === 'rajal') {
+      const key =
+        rec.simrsNoRawat?.trim() ||
+        `${recDate}::${rec.noRM.trim().toUpperCase()}::${rec.unitNama ?? rec.ruangId}`;
+      if (key) rajalKeys.add(key);
+    } else if (svc === 'igd') {
+      const key =
+        rec.simrsNoRawat?.trim() ||
+        `${recDate}::${rec.noRM.trim().toUpperCase()}::IGD::${rec.id}`;
+      if (key) igdKeys.add(key);
+    }
+  }
+  let igdPeriode = igdKeys.size;
+
+  let rajalPeriode = rajalKeys.size;
+  if (selection.type === 'bulanan' && visitReports) {
+    const expectedLabel = `${(
+      MONTH_NAMES_ID[selection.month - 1] ?? ''
+    ).toUpperCase()} ${selection.year}`;
+    if (
+      expectedLabel.trim() &&
+      visitReports.kunjunganBulanLabel.trim().toUpperCase() === expectedLabel
+    ) {
+      let visitRajalTotal = 0;
+      let visitIgdTotal = 0;
+      for (const row of visitReports.kunjunganRows) {
+        const lpSum =
+          (Number(row.lakiLaki) || 0) + (Number(row.perempuan) || 0);
+        const rowTotal =
+          lpSum > 0 ? lpSum : calculateVisitReportRowTotal(row);
+        if (row.id === 'vj-15') {
+          visitIgdTotal += rowTotal;
+        } else if (row.group === 'rajal') {
+          visitRajalTotal += rowTotal;
+        }
+      }
+      rajalPeriode = Math.max(rajalPeriode, visitRajalTotal);
+      igdPeriode = Math.max(igdPeriode, visitIgdTotal);
+    }
+  }
+
+  return {
+    startDate,
+    endDate,
+    totalTT,
+    pasienDirawat,
+    ttKosong,
+    masukPeriode: reportSummary.totals.pasienMasuk,
+    keluarPeriode: reportSummary.totals.keluarHidupDanMati,
+    rajalPeriode,
+    igdPeriode,
+  };
+}
+
+export interface TopDiseaseAccumulator {
+  kodeIcd10: string;
+  namaPenyakit: string;
+  lakiLaki: number;
+  perempuan: number;
+  kasusBaru: number;
+  kasusLama: number;
+  totalKasus: number;
+  baruLakiLaki: number;
+  baruPerempuan: number;
+}
+
+export function accumulateTopDiseaseEntry(
+  map: Map<string, TopDiseaseAccumulator>,
+  params: {
+    kodeIcd10: string;
+    namaPenyakit: string;
+    isFemale: boolean;
+    isNewCase: boolean;
+  }
+): void {
+  const current = map.get(params.kodeIcd10) ?? {
+    kodeIcd10: params.kodeIcd10,
+    namaPenyakit: params.namaPenyakit,
+    lakiLaki: 0,
+    perempuan: 0,
+    kasusBaru: 0,
+    kasusLama: 0,
+    totalKasus: 0,
+    baruLakiLaki: 0,
+    baruPerempuan: 0,
+  };
+  current.totalKasus += 1;
+  if (params.isFemale) current.perempuan += 1;
+  else current.lakiLaki += 1;
+  if (params.isNewCase) {
+    current.kasusBaru += 1;
+    if (params.isFemale) current.baruPerempuan += 1;
+    else current.baruLakiLaki += 1;
+  } else {
+    current.kasusLama += 1;
+  }
+  if (
+    current.namaPenyakit === current.kodeIcd10 &&
+    params.namaPenyakit !== params.kodeIcd10
+  ) {
+    current.namaPenyakit = params.namaPenyakit;
+  }
+  map.set(params.kodeIcd10, current);
+}
+
+export function finalizeTopDiseaseBucket(
+  map: Map<string, TopDiseaseAccumulator>,
+  sortBy: 'totalKasus' | 'kasusBaru' = 'totalKasus'
+): { rows: TopDiseaseRow[]; totalCases: number } {
+  const entries = Array.from(map.values()).sort((a, b) => {
+    if (sortBy === 'kasusBaru') {
+      return (
+        b.kasusBaru - a.kasusBaru ||
+        b.totalKasus - a.totalKasus ||
+        a.kodeIcd10.localeCompare(b.kodeIcd10)
+      );
+    }
+    return (
+      b.totalKasus - a.totalKasus ||
+      b.kasusBaru - a.kasusBaru ||
+      a.kodeIcd10.localeCompare(b.kodeIcd10)
+    );
+  });
+  const totalCases = entries.reduce(
+    (sum, e) => sum + (sortBy === 'kasusBaru' ? e.kasusBaru : e.totalKasus),
+    0
+  );
+  const rows: TopDiseaseRow[] = entries.slice(0, 10).map((e, idx) => {
+    const primaryVal = sortBy === 'kasusBaru' ? e.kasusBaru : e.totalKasus;
+    return {
+      rank: idx + 1,
+      kodeIcd10: e.kodeIcd10,
+      namaPenyakit: e.namaPenyakit,
+      lakiLaki: e.lakiLaki,
+      perempuan: e.perempuan,
+      kasusBaru: e.kasusBaru,
+      kasusLama: e.kasusLama,
+      totalKasus: e.totalKasus,
+      persentase: totalCases > 0 ? round1((primaryVal / totalCases) * 100) : 0,
+      baruLakiLaki: e.baruLakiLaki,
+      baruPerempuan: e.baruPerempuan,
+    };
+  });
+  return { rows, totalCases };
+}
+
+function finalizeLocalTopDiseaseCategory(
+  category: TopDiseaseCategory,
+  map: Map<string, TopDiseaseAccumulator>,
+  sortBy: 'totalKasus' | 'kasusBaru' = 'totalKasus'
+): TopDiseasesCategorySummary {
+  const { rows, totalCases } = finalizeTopDiseaseBucket(map, sortBy);
+  return {
+    category,
+    rows,
+    totalCasesInCategory: totalCases,
+  };
+}
+
+/**
+ * Offline fallback aggregating Top 10 Diagnoses:
+ * - RL 4.2 Rawat Inap (+ 6 consolidated rooms)
+ * - RL 5.2 Kasus Baru Rawat Jalan & RL 5.3 Kunjungan Rawat Jalan (Poliklinik + IGD combined, matching SIMRS Rl51/Rl52/Rl53)
+ * - RL 4.3 Kematian Rawat Inap from local census sheets (`meninggalKurang48` + `meninggalLebih48`)
+ */
+export function calculateTopDiseasesFromLocalRecords(
+  records: MedicalRecordFile[],
+  censusSheets: DailyCensusSheet[],
+  startDate: string,
+  endDate: string,
+  periodLabel: string
+): TopDiseasesReportPayload {
+  const ranapBucket = new Map<string, TopDiseaseAccumulator>();
+  const ralanAllBucket = new Map<string, TopDiseaseAccumulator>();
+  const kematianBucket = new Map<string, TopDiseaseAccumulator>();
+  const roomBuckets = new Map<string, Map<string, TopDiseaseAccumulator>>();
+  for (const rm of TOP_DISEASE_RANAP_ROOMS) {
+    roomBuckets.set(rm.id, new Map());
+  }
+
+  for (const rec of records) {
+    const recDate = (rec.tglPulang || rec.tglMasuk || '').slice(0, 10);
+    if (!recDate || recDate < startDate || recDate > endDate) continue;
+    const rawKode = (rec.diagnosaKode ?? '').trim();
+    const rawNama = (rec.diagnosaNama ?? '').trim();
+    const kode = normalizeSirsIcd3Code(rawKode);
+    if (!kode || isSirsRlExcludedIcd3(kode)) continue;
+
+    const nama = rawNama && rawNama !== '-' ? rawNama : kode;
+    const svc = getRecordServiceType(rec);
+    const entryParams = {
+      kodeIcd10: kode,
+      namaPenyakit: nama,
+      isFemale: rec.jenisKelamin === 'P',
+      isNewCase: rec.statusPenyakit !== 'Lama',
+    };
+    if (svc === 'ranap') {
+      accumulateTopDiseaseEntry(ranapBucket, entryParams);
+      const reportingId = resolveReportingWardId(rec.ruangId);
+      const roomMap = roomBuckets.get(reportingId);
+      if (roomMap) {
+        accumulateTopDiseaseEntry(roomMap, entryParams);
+      }
+    } else {
+      accumulateTopDiseaseEntry(ralanAllBucket, entryParams);
+    }
+  }
+
+  for (const sheet of censusSheets) {
+    if (!sheet.tanggal || sheet.tanggal < startDate || sheet.tanggal > endDate) {
+      continue;
+    }
+    const deceased = [...sheet.meninggalKurang48, ...sheet.meninggalLebih48];
+    for (const p of deceased) {
+      const diag = (p.diagnosaKeluar ?? '').trim();
+      if (!diag || diag === '-') continue;
+      const key = diag.toUpperCase();
+      const current = kematianBucket.get(key) ?? {
+        kodeIcd10: '-',
+        namaPenyakit: diag,
+        lakiLaki: 0,
+        perempuan: 0,
+        kasusBaru: 0,
+        kasusLama: 0,
+        totalKasus: 0,
+        baruLakiLaki: 0,
+        baruPerempuan: 0,
+      };
+      current.totalKasus += 1;
+      if (p.jenisKelamin === 'P') {
+        current.perempuan += 1;
+        current.baruPerempuan += 1;
+      } else if (p.jenisKelamin === 'L') {
+        current.lakiLaki += 1;
+        current.baruLakiLaki += 1;
+      }
+      current.kasusBaru += 1;
+      kematianBucket.set(key, current);
+    }
+  }
+
+  const ranapRooms: TopDiseaseRoomSummary[] = TOP_DISEASE_RANAP_ROOMS.map((rm) => {
+    const finalized = finalizeTopDiseaseBucket(roomBuckets.get(rm.id) ?? new Map());
+    return {
+      roomId: rm.id,
+      roomName: rm.nama,
+      totalCases: finalized.totalCases,
+      rows: finalized.rows,
+    };
+  });
+
+  return {
+    startDate,
+    endDate,
+    periodLabel,
+    source: 'local_cache',
+    generatedAt: new Date().toISOString(),
+    categories: {
+      ranap: finalizeLocalTopDiseaseCategory('ranap', ranapBucket, 'totalKasus'),
+      rl52: finalizeLocalTopDiseaseCategory('rl52', ralanAllBucket, 'kasusBaru'),
+      rl53: finalizeLocalTopDiseaseCategory('rl53', ralanAllBucket, 'totalKasus'),
+      kematian: finalizeLocalTopDiseaseCategory('kematian', kematianBucket, 'totalKasus'),
+    },
+    ranapRooms,
+  };
+}
+
+/**
+ * Computes pooled Option 1 RME completeness metrics (`Terisi / Wajib`) across audited records.
+ * Used identically by server RME aggregation, cache normalization, Dashboard KPIs, and KLPCM cards.
+ */
+export function summarizeRmeServiceOption1(
+  rows: ReadonlyArray<
+    Pick<RmePatientAuditRow, 'filledCount' | 'totalMandatory' | 'isComplete'>
+  >
+): RmeServiceSummary {
+  const audited = rows.filter((r) => r.totalMandatory > 0);
+  const totalBerkas = audited.length;
+  if (totalBerkas === 0) {
+    return {
+      totalBerkas: 0,
+      lengkapCount: 0,
+      klpcmCount: 0,
+      lengkapPct: 0,
+      klpcmPct: 0,
+      avgCompletenessPct: 0,
+      filledDocsTotal: 0,
+      mandatoryDocsTotal: 0,
+      missingDocsTotal: 0,
+      docsFilledPct: 0,
+      docsMissingPct: 0,
+    };
+  }
+
+  let lengkapCount = 0;
+  let filledDocsTotal = 0;
+  let mandatoryDocsTotal = 0;
+  for (const r of audited) {
+    if (r.isComplete) lengkapCount += 1;
+    filledDocsTotal += Math.max(0, r.filledCount);
+    mandatoryDocsTotal += Math.max(0, r.totalMandatory);
+  }
+  const klpcmCount = totalBerkas - lengkapCount;
+  const lengkapPct = round1((lengkapCount / totalBerkas) * 100);
+  const klpcmPct = round1(100 - lengkapPct);
+  const missingDocsTotal = Math.max(0, mandatoryDocsTotal - filledDocsTotal);
+  const docsFilledPct =
+    mandatoryDocsTotal > 0 ? round1((filledDocsTotal / mandatoryDocsTotal) * 100) : 0;
+  const docsMissingPct = mandatoryDocsTotal > 0 ? round1(100 - docsFilledPct) : 0;
+
+  return {
+    totalBerkas,
+    lengkapCount,
+    klpcmCount,
+    lengkapPct,
+    klpcmPct,
+    avgCompletenessPct: docsFilledPct,
+    filledDocsTotal,
+    mandatoryDocsTotal,
+    missingDocsTotal,
+    docsFilledPct,
+    docsMissingPct,
+  };
+}
+
+export interface KlpcmCardsComputedStats {
+  overall: RmeServiceSummary;
+  ranap: RmeServiceSummary;
+  rajal: RmeServiceSummary;
+  igd: RmeServiceSummary;
+  allPeriodTotalBerkas: number;
+  isFiltered: boolean;
+}
+
+/**
+ * Computes synchronized Option 1 metrics for all 4 KLPCM cards from the active filtered scope.
+ */
+export function computeKlpcmCardsStats(
+  allPatients: ReadonlyArray<RmePatientAuditRow>,
+  scopedPatients: ReadonlyArray<RmePatientAuditRow>,
+  serviceScope: RmeServiceScope
+): KlpcmCardsComputedStats {
+  const auditedAll = allPatients.filter((p) => p.totalMandatory > 0);
+  const auditedScoped = scopedPatients.filter((p) => p.totalMandatory > 0);
+  const overall = summarizeRmeServiceOption1(auditedScoped);
+  const ranap = summarizeRmeServiceOption1(
+    auditedScoped.filter((p) => p.layanan === 'ranap')
+  );
+  const rajal = summarizeRmeServiceOption1(
+    auditedScoped.filter((p) => p.layanan === 'rajal')
+  );
+  const igd = summarizeRmeServiceOption1(
+    auditedScoped.filter((p) => p.layanan === 'igd')
+  );
+
+  return {
+    overall,
+    ranap,
+    rajal,
+    igd,
+    allPeriodTotalBerkas: auditedAll.length,
+    isFiltered:
+      serviceScope !== 'all' || auditedScoped.length !== auditedAll.length,
+  };
+}
+
+/**
+ * Normalizes any ICD-10 diagnosis code to its 3-character SIRS RL category (`LEFT(kd_penyakit, 3)`).
+ */
+export function normalizeSirsIcd3Code(rawCode: string): string {
+  const cleaned = String(rawCode ?? '')
+    .trim()
+    .toUpperCase();
+  if (!cleaned || cleaned === '-') return '';
+  return cleaned.slice(0, 3);
+}
+
+/**
+ * Matches SIMRS Khanza `laporan.sirs.Rl42.excluded(kd)` rule:
+ * excludes normal delivery (`O80`, `O82`) and external causes / symptoms / factors (`R, V, W, X, Y, Z`).
+ */
+export function isSirsRlExcludedIcd3(rawCode: string): boolean {
+  const kd = normalizeSirsIcd3Code(rawCode);
+  if (!kd) return true;
+  if (kd === 'O80' || kd === 'O82') return true;
+  const first = kd.charAt(0);
+  return (
+    first === 'R' ||
+    first === 'V' ||
+    first === 'W' ||
+    first === 'X' ||
+    first === 'Y' ||
+    first === 'Z'
+  );
+}
+
 
 

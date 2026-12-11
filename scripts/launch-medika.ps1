@@ -11,7 +11,7 @@ if (-not (Test-Path -LiteralPath $DataDir)) {
 $PidFile = Join-Path $DataDir 'server.pid'
 $StdOutLog = Join-Path $DataDir 'server.log'
 $StdErrLog = Join-Path $DataDir 'server.err.log'
-$TargetPort = 3006
+$TargetPort = 4004
 
 function Test-MedikaServer {
     param([int]$Port)
@@ -45,13 +45,13 @@ function Test-PortInUse {
     return $false
 }
 
-# 1. Reuse already-running MEDIKA RM server on port 3006 if found
+# 1. Reuse already-running MEDIKA RM server on port 4004 if found
 if (Test-MedikaServer -Port $TargetPort) {
     Start-Process "http://localhost:$TargetPort"
     exit 0
 }
 
-# 2. Ensure port 3006 is free so it does not collide with other apps
+# 2. Ensure port 4004 is free so it does not collide with other apps
 if (Test-PortInUse -Port $TargetPort) {
     Add-Type -AssemblyName PresentationFramework
     [System.Windows.MessageBox]::Show(
@@ -78,7 +78,7 @@ if (-not (Test-Path -LiteralPath $BuildId)) {
 
 # 4. Launch Next.js server in the background
 $NodeExe = (Get-Command node -ErrorAction Stop).Source
-$ArgsList = "`"$NextCli`" start -p $TargetPort"
+$ArgsList = "`"$NextCli`" start -p $TargetPort -H 0.0.0.0"
 $Proc = Start-Process -FilePath $NodeExe `
     -ArgumentList $ArgsList `
     -WorkingDirectory $AppRoot `

@@ -18,6 +18,7 @@ import {
 import {
   calculateOutpatientExpeditionRecap,
   formatIndonesianDate,
+  getLocalTodayIso,
 } from '@/lib/rm-calculations';
 
 interface OutpatientExpeditionViewProps {
@@ -30,6 +31,7 @@ interface OutpatientExpeditionViewProps {
     silent?: boolean
   ) => void;
   onDeleteRow: (rowId: string) => void;
+  onDateChange?: (isoDate: string) => void;
 }
 
 const HOURS = Array.from({ length: 24 }, (_, i) => String(i).padStart(2, '0'));
@@ -130,7 +132,7 @@ function ScrollTimePickerPopover({
         <button
           type="button"
           onClick={() => onChange(getCurrentTimeHHMM())}
-          className="rounded-full bg-[#E8EEFF] px-2.5 py-0.5 text-[10px] font-semibold text-[#0F4ABE] hover:bg-[#DCE7FF] cursor-pointer"
+          className="rounded-full bg-[#E6EEF6] px-2.5 py-0.5 text-[10px] font-semibold text-[#02499C] hover:bg-[#DCE7FF] cursor-pointer"
         >
           Sekarang
         </button>
@@ -157,8 +159,8 @@ function ScrollTimePickerPopover({
                   onClick={() => onChange(`${h}:${selectedMinute}`)}
                   className={`block w-full snap-center rounded-md py-1 text-center font-mono text-xs tabular-nums cursor-pointer ${
                     isSelected
-                      ? 'bg-[#0F4ABE] font-bold text-white'
-                      : 'text-[#0A1638] hover:bg-[#EAF0FF]'
+                      ? 'bg-[#02499C] font-bold text-white'
+                      : 'text-[#000000] hover:bg-[#EAF0FF]'
                   }`}
                 >
                   {h}
@@ -188,8 +190,8 @@ function ScrollTimePickerPopover({
                   onClick={() => onChange(`${selectedHour}:${m}`)}
                   className={`block w-full snap-center rounded-md py-1 text-center font-mono text-xs tabular-nums cursor-pointer ${
                     isSelected
-                      ? 'bg-[#0F4ABE] font-bold text-white'
-                      : 'text-[#0A1638] hover:bg-[#EAF0FF]'
+                      ? 'bg-[#02499C] font-bold text-white'
+                      : 'text-[#000000] hover:bg-[#EAF0FF]'
                   }`}
                 >
                   {m}
@@ -229,8 +231,9 @@ export default function OutpatientExpeditionView({
   onAddRow,
   onUpdateRow,
   onDeleteRow,
+  onDateChange,
 }: OutpatientExpeditionViewProps) {
-  const [selectedDate, setSelectedDate] = useState<string>('2026-12-01');
+  const [selectedDate, setSelectedDate] = useState<string>(() => getLocalTodayIso());
   const [filterPoli, setFilterPoli] = useState<string>('all');
   const [filterJaminan, setFilterJaminan] = useState<string>('all');
   const [filterReturn, setFilterReturn] = useState<string>('all');
@@ -242,6 +245,19 @@ export default function OutpatientExpeditionView({
     top: number;
     left: number;
   } | null>(null);
+
+  useEffect(() => {
+    onDateChange?.(selectedDate);
+  }, [selectedDate, onDateChange]);
+
+  useEffect(() => {
+    if (!pendingDeleteRow) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setPendingDeleteRow(null);
+    }
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [pendingDeleteRow]);
 
   const dateRows = useMemo(
     () => rows.filter((r) => r.tanggal === selectedDate),
@@ -343,16 +359,16 @@ export default function OutpatientExpeditionView({
   );
 
   const thClass =
-    'border border-black bg-[#0F4ABE] px-2 py-2 text-center font-bold text-[11px] leading-tight text-white select-none uppercase';
+    'border border-black bg-[#02499C] px-2 py-2 text-center font-bold text-[11px] leading-tight text-white select-none uppercase';
   const tdInputCell =
-    'border border-black p-0 text-[11px] leading-tight text-black h-[30px] align-middle bg-white focus-within:bg-[#EEF2FF] transition-colors';
+    'border border-black p-0 text-[11px] leading-tight text-black h-[30px] align-middle bg-white focus-within:bg-[#F3F7FB] transition-colors';
 
   return (
     <div className="space-y-4">
       {/* Page Header matching other MEDCORE views */}
       <div>
-        <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-[#0F4ABE] leading-tight text-balance">
-          Ekspedisi Rawat Jalan
+        <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-black leading-tight text-balance">
+          Ekspedisi <span className="text-[#02499C]">Rawat Jalan</span>
         </h1>
         <p className="mt-1 text-xs sm:text-sm text-[#5C647D]">
           Pantau penyediaan, distribusi, dan pengembalian berkas rekam medis poliklinik rawat jalan beserta rekap harian per poli.
@@ -364,10 +380,10 @@ export default function OutpatientExpeditionView({
         <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-2.5 w-full">
           <div className="col-span-2 sm:col-span-1 flex items-center justify-between sm:justify-start gap-2">
             <div className="flex items-center gap-2">
-              <Calendar className="h-4 w-4 text-[#0F4ABE] shrink-0" aria-hidden="true" />
+              <Calendar className="h-4 w-4 text-[#02499C] shrink-0" aria-hidden="true" />
               <label
                 htmlFor="ekspedisi-date-picker"
-                className="text-xs font-semibold text-[#0A1638]"
+                className="text-xs font-semibold text-black"
               >
                 Tanggal:
               </label>
@@ -384,7 +400,7 @@ export default function OutpatientExpeditionView({
                   // Ignore if showPicker is unsupported
                 }
               }}
-              className="neu-inset-3d rounded-full px-3.5 py-1.5 text-center text-xs font-semibold text-[#0A1638] tabular-nums cursor-pointer focus:border-[#0F4ABE] focus:bg-white focus:outline-none [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-inner-spin-button]:hidden [&::-webkit-clear-button]:hidden"
+              className="neu-inset-3d rounded-full px-3.5 py-1.5 text-center text-xs font-semibold text-black tabular-nums cursor-pointer focus:border-[#02499C] focus:bg-white focus:outline-none [&::-webkit-calendar-picker-indicator]:hidden [&::-webkit-inner-spin-button]:hidden [&::-webkit-clear-button]:hidden"
             />
           </div>
 
@@ -392,7 +408,7 @@ export default function OutpatientExpeditionView({
             aria-label="Filter Nama Poli"
             value={filterPoli}
             onChange={(e) => setFilterPoli(e.target.value)}
-            className="neu-pill-3d w-full sm:w-auto rounded-full px-3 py-1.5 text-xs font-semibold text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
+            className="neu-pill-3d w-full sm:w-auto rounded-full px-3 py-1.5 text-xs font-semibold text-black focus:outline-none focus:ring-2 focus:ring-[#02499C] cursor-pointer"
           >
             <option value="all">Semua Poli</option>
             {OUTPATIENT_POLI_OPTIONS.map((poli) => (
@@ -406,7 +422,7 @@ export default function OutpatientExpeditionView({
             aria-label="Filter Jaminan"
             value={filterJaminan}
             onChange={(e) => setFilterJaminan(e.target.value)}
-            className="neu-pill-3d w-full sm:w-auto rounded-full px-3 py-1.5 text-xs font-semibold text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
+            className="neu-pill-3d w-full sm:w-auto rounded-full px-3 py-1.5 text-xs font-semibold text-black focus:outline-none focus:ring-2 focus:ring-[#02499C] cursor-pointer"
           >
             <option value="all">Semua Jaminan</option>
             {OUTPATIENT_JAMINAN_OPTIONS.map((jam) => (
@@ -420,7 +436,7 @@ export default function OutpatientExpeditionView({
             aria-label="Filter Status Pengembalian"
             value={filterReturn}
             onChange={(e) => setFilterReturn(e.target.value)}
-            className="neu-pill-3d col-span-2 sm:col-span-1 w-full sm:w-auto rounded-full px-3 py-1.5 text-xs font-semibold text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
+            className="neu-pill-3d col-span-2 sm:col-span-1 w-full sm:w-auto rounded-full px-3 py-1.5 text-xs font-semibold text-black focus:outline-none focus:ring-2 focus:ring-[#02499C] cursor-pointer"
           >
             <option value="all">Semua Pengembalian</option>
             <option value="kembali">Sudah Kembali (✓)</option>
@@ -438,50 +454,50 @@ export default function OutpatientExpeditionView({
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari No. RM / Nama..."
               aria-label="Cari No RM atau Nama Pasien"
-              className="neu-inset-3d w-full rounded-full py-1.5 pl-8 pr-3 text-xs text-[#0A1638] placeholder:text-[#6B7280] focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
+              className="neu-inset-3d w-full rounded-full py-1.5 pl-8 pr-3 text-xs text-black placeholder:text-[#6B7280] focus:border-[#02499C] focus:bg-white focus:outline-none"
             />
           </div>
         </div>
       </div>
 
-      {/* Compact Daily Physical 3D Summary Strip */}
+      {/* Compact Daily Balanced Palette Summary Strip */}
       <div className="no-print grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-3.5">
-        <div className="neu-card rounded-2xl px-3.5 sm:px-4 py-3 sm:py-3.5 transition-transform duration-200 hover:-translate-y-0.5">
+        <div className="neu-card rounded-2xl border-t-4 border-t-[#02499C] px-3.5 sm:px-4 py-3 sm:py-3.5 transition-transform duration-200 hover:-translate-y-0.5">
           <p className="text-[11px] font-semibold text-[#5C647D]">
             Total Berkas Ekspedisi
           </p>
-          <p className="mt-1 text-lg sm:text-xl font-bold text-[#0A1638] tabular-nums">
+          <p className="mt-1 text-lg sm:text-xl font-bold text-[#02499C] tabular-nums">
             {stats.total}{' '}
             <span className="text-xs font-medium text-[#5C647D]">berkas</span>
           </p>
         </div>
-        <div className="neu-card rounded-2xl px-3.5 sm:px-4 py-3 sm:py-3.5 transition-transform duration-200 hover:-translate-y-0.5">
-          <p className="text-[11px] font-semibold text-[#5C647D]">
+        <div className="rounded-2xl border border-[#C8D8EC] bg-[#7093BD]/15 px-3.5 sm:px-4 py-3 sm:py-3.5 shadow-sm transition-transform duration-200 hover:-translate-y-0.5">
+          <p className="text-[11px] font-semibold text-[#395578]">
             Sudah Kembali (✓)
           </p>
-          <p className="mt-1 text-lg sm:text-xl font-bold text-[#15803D] tabular-nums">
+          <p className="mt-1 text-lg sm:text-xl font-bold text-black tabular-nums">
             {stats.returned}{' '}
-            <span className="text-xs font-medium text-[#5C647D]">
+            <span className="text-xs font-medium text-[#395578]">
               ({stats.returnRate}%)
             </span>
           </p>
         </div>
-        <div className="neu-card rounded-2xl px-3.5 sm:px-4 py-3 sm:py-3.5 transition-transform duration-200 hover:-translate-y-0.5">
-          <p className="text-[11px] font-semibold text-[#5C647D]">
+        <div className="rounded-2xl border border-[#F5CBE2] bg-[#FDB0DC]/32 px-3.5 sm:px-4 py-3 sm:py-3.5 shadow-sm transition-transform duration-200 hover:-translate-y-0.5">
+          <p className="text-[11px] font-semibold text-black/75">
             Belum Kembali
           </p>
-          <p className="mt-1 text-lg sm:text-xl font-bold text-[#B45309] tabular-nums">
+          <p className="mt-1 text-lg sm:text-xl font-bold text-black tabular-nums">
             {stats.pending}{' '}
-            <span className="text-xs font-medium text-[#5C647D]">berkas</span>
+            <span className="text-xs font-medium text-black/70">berkas</span>
           </p>
         </div>
-        <div className="neu-card rounded-2xl px-3.5 sm:px-4 py-3 sm:py-3.5 transition-transform duration-200 hover:-translate-y-0.5">
-          <p className="text-[11px] font-semibold text-[#5C647D]">
+        <div className="rounded-2xl bg-[#02499C] px-3.5 sm:px-4 py-3 sm:py-3.5 text-white shadow-sm transition-transform duration-200 hover:-translate-y-0.5">
+          <p className="text-[11px] font-semibold text-white/75">
             Keterangan Dirawat
           </p>
-          <p className="mt-1 text-lg sm:text-xl font-bold text-[#0F4ABE] tabular-nums">
+          <p className="mt-1 text-lg sm:text-xl font-bold text-[#FDB0DC] tabular-nums">
             {stats.dirawat}{' '}
-            <span className="text-xs font-medium text-[#5C647D]">pasien</span>
+            <span className="text-xs font-medium text-white/70">pasien</span>
           </p>
         </div>
       </div>
@@ -491,7 +507,7 @@ export default function OutpatientExpeditionView({
         <div className="min-w-[1060px] bg-white text-black">
           {/* Header Banner */}
           <div className="text-center pb-2">
-            <div className="border-b-2 border-[#0F4ABE] pb-1 flex items-center justify-between">
+            <div className="border-b-2 border-[#02499C] pb-1 flex items-center justify-between">
               <span className="w-8" />
               <h1 className="text-sm font-bold tracking-wide text-black uppercase">
                 TABEL EKSPEDISI RAWAT JALAN
@@ -501,7 +517,7 @@ export default function OutpatientExpeditionView({
                 onClick={handleAddNewRow}
                 title="Tambah baris ekspedisi baru"
                 aria-label="Tambah baris ekspedisi rawat jalan"
-                className="no-print inline-flex h-6 w-6 items-center justify-center rounded border border-black/35 bg-white text-black hover:bg-[#0F4ABE] hover:border-[#0F4ABE] hover:text-white transition-colors"
+                className="no-print inline-flex h-6 w-6 items-center justify-center rounded border border-black/35 bg-white text-black hover:bg-[#02499C] hover:border-[#02499C] hover:text-white transition-colors"
               >
                 <Plus className="h-3.5 w-3.5" />
               </button>
@@ -558,7 +574,7 @@ export default function OutpatientExpeditionView({
                       {idx + 1}
                     </td>
 
-                    {/* 2. NAMA POLI (Dropdown 11 Poli — rata tengah, tanpa tanda panah) */}
+                    {/* 2. NAMA POLI (Dropdown Poli & IGD — rata tengah, tanpa tanda panah) */}
                     <td className={tdInputCell}>
                       <select
                         aria-label={`Nama Poli baris ${idx + 1}`}
@@ -570,7 +586,7 @@ export default function OutpatientExpeditionView({
                             true
                           )
                         }
-                        className="h-full w-full appearance-none bg-transparent px-2 text-center [text-align-last:center] text-[11px] font-medium text-black focus:outline-none cursor-pointer"
+                        className="select-no-arrow h-full w-full appearance-none bg-transparent px-2 text-center [text-align-last:center] text-[11px] font-medium text-black focus:outline-none cursor-pointer"
                       >
                         <option value="">— Pilih Poli —</option>
                         {OUTPATIENT_POLI_OPTIONS.map((poli) => (
@@ -629,7 +645,7 @@ export default function OutpatientExpeditionView({
                             true
                           )
                         }
-                        className="h-full w-full appearance-none bg-transparent px-2 text-center [text-align-last:center] text-[11px] font-medium text-black focus:outline-none cursor-pointer"
+                        className="select-no-arrow h-full w-full appearance-none bg-transparent px-2 text-center [text-align-last:center] text-[11px] font-medium text-black focus:outline-none cursor-pointer"
                       >
                         <option value="">— Pilih Jaminan —</option>
                         {OUTPATIENT_JAMINAN_OPTIONS.map((jam) => (
@@ -791,25 +807,25 @@ export default function OutpatientExpeditionView({
                   <tr>
                     <th
                       colSpan={5}
-                      className="border border-black bg-[#0F4ABE] px-3 py-1.5 text-center font-bold text-[11px] tracking-wide text-white uppercase"
+                      className="border border-black bg-[#02499C] px-3 py-1.5 text-center font-bold text-[11px] tracking-wide text-white uppercase"
                     >
                       REKAP DATA EKSPEDISI PER POLI
                     </th>
                   </tr>
                   <tr>
-                    <th className="border border-black bg-[#0F4ABE] px-2.5 py-1.5 text-center font-bold text-[10px] text-white uppercase">
+                    <th className="border border-black bg-[#02499C] px-2.5 py-1.5 text-center font-bold text-[10px] text-white uppercase">
                       NAMA POLI
                     </th>
-                    <th className="border border-black bg-[#0F4ABE] px-2 py-1.5 text-center font-bold text-[10px] text-white uppercase">
+                    <th className="border border-black bg-[#02499C] px-2 py-1.5 text-center font-bold text-[10px] text-white uppercase">
                       JUMLAH
                     </th>
-                    <th className="border border-black bg-[#0F4ABE] px-2 py-1.5 text-center font-bold text-[10px] text-white uppercase">
+                    <th className="border border-black bg-[#02499C] px-2 py-1.5 text-center font-bold text-[10px] text-white uppercase">
                       STATUS
                     </th>
-                    <th className="border border-black bg-[#0F4ABE] px-2 py-1.5 text-center font-bold text-[10px] text-white uppercase">
+                    <th className="border border-black bg-[#02499C] px-2 py-1.5 text-center font-bold text-[10px] text-white uppercase">
                       KEMBALI
                     </th>
-                    <th className="border border-black bg-[#0F4ABE] px-2 py-1.5 text-center font-bold text-[10px] text-white uppercase">
+                    <th className="border border-black bg-[#02499C] px-2 py-1.5 text-center font-bold text-[10px] text-white uppercase">
                       BELUM KEMBALI
                     </th>
                   </tr>

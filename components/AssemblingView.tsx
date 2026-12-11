@@ -1,1073 +1,913 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
-import Image from 'next/image';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertCircle,
-  ArrowUpRight,
-  BedDouble,
-  Calendar,
+  AlertTriangle,
   CheckCircle2,
-  Clock,
-  Plus,
-  Printer,
-  RotateCcw,
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  Loader2,
   Search,
-  Send,
-  SlidersHorizontal,
+  WifiOff,
 } from 'lucide-react';
-import type {
-  ActiveTab,
-  DoctorMaster,
-  MedicalRecordFile,
-  RecordStatus,
-  WardMaster,
+import {
+  getRecordServiceLabel,
+  type KlpcmServiceType,
+  type RmeAuditRecapPayload,
+  type RmeDateBasis,
+  type RmeServiceScope,
 } from '@/lib/rm-types';
 import {
-  calculateAssemblingKPIs,
-  calculateChecklistSummary,
-  calculateLOS,
-  calculateReturnDays,
-  formatIndonesianDate,
-  isReturnOnTime,
-  type HospitalIndicators,
+  computeKlpcmCardsStats,
+  getLocalCurrentMonthYear,
 } from '@/lib/rm-calculations';
-import { MONTHLY_TIMELINESS_TREND, RETURN_SPEED_SERIES } from '@/lib/rm-seed';
-import { AVATAR_IMAGES, MEDICAL_DESK_IMAGE } from '@/lib/rm-assets';
+import RmeStatusDetailModal from './RmeStatusDetailModal';
 
 interface AssemblingViewProps {
-  records: MedicalRecordFile[];
-  wards: WardMaster[];
-  doctors: DoctorMaster[];
-  indicators: HospitalIndicators;
-  onOpenNewModal: () => void;
-  onToggleChecklistItem: (recordId: string, itemId: string) => void;
-  onMarkAllComplete: (recordId: string) => void;
-  onSendToDpjp: (recordId: string) => void;
-  onReopenRecord: (recordId: string) => void;
-  onAddNote: (recordId: string, noteText: string) => void;
-  onNavigateTab: (tab: ActiveTab) => void;
+  initialRecap?: RmeAuditRecapPayload | null;
+  onRecapLoaded?: (recap: RmeAuditRecapPayload) => void;
 }
 
-type WorkbenchTab = 'all' | 'ke_dpjp' | 'klpcm' | 'lengkap';
+function getMonthBounds(year: number, month: number): { start: string; end: string } {
+  const ym = `${year}-${String(month).padStart(2, '0')}`;
+  const lastDay = new Date(year, month, 0).getDate();
+  return {
+    start: `${ym}-01`,
+    end: `${ym}-${String(lastDay).padStart(2, '0')}`,
+  };
+}
+
+function formatSyncTimestamp(iso?: string): string {
+  if (!iso) return '-';
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return iso;
+  return dt.toLocaleString('id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function getServiceBadgeClass(layanan: KlpcmServiceType): string {
+  if (layanan === 'igd') {
+    return 'bg-[#FFF0F7] text-black border border-[#FDB0DC]';
+  }
+  if (layanan === 'rajal') {
+    return 'bg-[#EEF4FA] text-[#02499C] border border-[#C5D8EC]';
+  }
+  return 'bg-[#02499C] text-white border border-[#02499C]';
+}
+
+function getPctBarColor(pct: number): string {
+  if (pct >= 100) return 'bg-[#16A34A]';
+  if (pct >= 70) return 'bg-[#02499C]';
+  if (pct >= 45) return 'bg-[#D97706]';
+  return 'bg-[#DC2626]';
+}
+
+function getPctTextColor(pct: number): string {
+  if (pct >= 100) return 'text-[#15803D] font-bold';
+  if (pct >= 70) return 'text-[#02499C] font-bold';
+  if (pct >= 45) return 'text-[#B45309] font-bold';
+  return 'text-[#B91C1C] font-bold';
+}
 
 export default function AssemblingView({
-  records,
-  wards,
-  doctors,
-  indicators,
-  onOpenNewModal,
-  onToggleChecklistItem,
-  onMarkAllComplete,
-  onSendToDpjp,
-  onReopenRecord,
-  onAddNote,
-  onNavigateTab,
+  initialRecap = null,
+  onRecapLoaded,
 }: AssemblingViewProps) {
-  const [selectedWard, setSelectedWard] = useState<string>('all');
-  const [selectedStatus, setSelectedStatus] = useState<string>('all');
-  const [selectedTimeliness, setSelectedTimeliness] = useState<string>('all');
+  const defaultRange = useMemo(() => {
+    const { year, month } = getLocalCurrentMonthYear();
+    return getMonthBounds(year, month);
+  }, []);
+
+  const [startDate, setStartDate] = useState<string>(
+    () => initialRecap?.startDate || defaultRange.start
+  );
+  const [endDate, setEndDate] = useState<string>(
+    () => initialRecap?.endDate || defaultRange.end
+  );
+  const [dateBasis, setDateBasis] = useState<RmeDateBasis>(
+    () => initialRecap?.dateBasis || 'tgl_keluar'
+  );
+
+  const [recap, setRecap] = useState<RmeAuditRecapPayload | null>(initialRecap);
+  const [loading, setLoading] = useState<boolean>(!initialRecap);
+  const [error, setError] = useState<string | null>(null);
+
+  const [serviceScope, setServiceScope] = useState<RmeServiceScope>('all');
+  const [selectedUnit, setSelectedUnit] = useState<string>('all');
+  const [selectedDoctor, setSelectedDoctor] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
-  const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>('klpcm');
-  const [selectedRecordId, setSelectedRecordId] = useState<string>(
-    records[0]?.id ?? ''
-  );
-  const [isAddingNote, setIsAddingNote] = useState(false);
-  const [noteDraft, setNoteDraft] = useState('');
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSize] = useState<number>(50);
 
-  const wardMap = useMemo(
-    () => new Map(wards.map((w) => [w.id, w])),
-    [wards]
-  );
-  const doctorMap = useMemo(
-    () => new Map(doctors.map((d) => [d.id, d])),
-    [doctors]
-  );
+  const [selectedPatient, setSelectedPatient] = useState<{
+    noRawat: string;
+    layanan: KlpcmServiceType;
+  } | null>(null);
 
-  const kpis = useMemo(() => calculateAssemblingKPIs(records), [records]);
+  useEffect(() => {
+    let cancelled = false;
+    async function loadRecap() {
+      try {
+        const qs = new URLSearchParams({
+          startDate,
+          endDate,
+          dateBasis,
+        });
+        const res = await fetch(`/api/simrs/rme?${qs.toString()}`, {
+          cache: 'no-store',
+        });
+        const json = (await res.json()) as {
+          ok?: boolean;
+          offline?: boolean;
+          data?: RmeAuditRecapPayload;
+          error?: string;
+        };
+        if (cancelled) return;
+        if (!res.ok || !json.ok || !json.data) {
+          throw new Error(json.error || 'Gagal memuat rekap RME dari SIMRS.');
+        }
+        setError(null);
+        setRecap(json.data);
+        onRecapLoaded?.(json.data);
+      } catch (err) {
+        if (cancelled) return;
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Gagal memuat data kelengkapan RME dari SIMRS.'
+        );
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      }
+    }
+    void loadRecap();
+    return () => {
+      cancelled = true;
+    };
+  }, [startDate, endDate, dateBasis, onRecapLoaded]);
 
-  const activeFilterCount =
-    (selectedWard !== 'all' ? 1 : 0) +
-    (selectedStatus !== 'all' ? 1 : 0) +
-    (selectedTimeliness !== 'all' ? 1 : 0) +
-    (searchQuery.trim() ? 1 : 0);
+  const allPatients = useMemo(() => recap?.patients ?? [], [recap]);
 
-  const filteredRecords = useMemo(() => {
+  const serviceCounts = useMemo(() => {
+    let ranap = 0;
+    let rajal = 0;
+    let igd = 0;
+    for (const p of allPatients) {
+      if (p.layanan === 'ranap') ranap++;
+      else if (p.layanan === 'igd') igd++;
+      else rajal++;
+    }
+    return { all: allPatients.length, ranap, rajal, igd };
+  }, [allPatients]);
+
+  const unitOptions = useMemo(() => {
+    const map = new Map<string, { id: string; nama: string; layanan: KlpcmServiceType }>();
+    for (const p of allPatients) {
+      if (serviceScope !== 'all' && p.layanan !== serviceScope) continue;
+      if (!map.has(p.reportingUnitId)) {
+        map.set(p.reportingUnitId, {
+          id: p.reportingUnitId,
+          nama: p.reportingUnitNama,
+          layanan: p.layanan,
+        });
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.nama.localeCompare(b.nama));
+  }, [allPatients, serviceScope]);
+
+  const doctorOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of allPatients) {
+      if (serviceScope !== 'all' && p.layanan !== serviceScope) continue;
+      if (p.dpjp && p.dpjp !== '-') set.add(p.dpjp);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [allPatients, serviceScope]);
+
+  const scopedPatientsBase = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return records.filter((rec) => {
-      if (workbenchTab === 'klpcm' && rec.status === 'lengkap') return false;
-      if (
-        workbenchTab !== 'all' &&
-        workbenchTab !== 'klpcm' &&
-        rec.status !== workbenchTab
-      ) {
-        return false;
-      }
-      if (selectedWard !== 'all' && rec.ruangId !== selectedWard) return false;
-      if (selectedStatus !== 'all' && rec.status !== selectedStatus) return false;
-      if (selectedTimeliness === 'ontime' && !isReturnOnTime(rec.tglPulang, rec.tglKembaliRM)) {
-        return false;
-      }
-      if (selectedTimeliness === 'late' && isReturnOnTime(rec.tglPulang, rec.tglKembaliRM)) {
-        return false;
-      }
+    return allPatients.filter((p) => {
+      if (serviceScope !== 'all' && p.layanan !== serviceScope) return false;
+      if (selectedUnit !== 'all' && p.reportingUnitId !== selectedUnit) return false;
+      if (selectedDoctor !== 'all' && p.dpjp !== selectedDoctor) return false;
       if (q) {
-        const ward = wardMap.get(rec.ruangId);
-        const doc = doctorMap.get(rec.dpjpId);
-        const haystack = [
-          rec.noRM,
-          rec.namaPasien,
-          rec.diagnosaKode,
-          rec.diagnosaNama,
-          ward?.nama ?? '',
-          doc?.nama ?? '',
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!haystack.includes(q)) return false;
+        const hay =
+          `${p.noRawat} ${p.noRM} ${p.namaPasien} ${p.dpjp} ${p.reportingUnitNama} ${p.nmUnitSimrs} ${p.diagnosaKode} ${p.diagnosaNama} ${p.penjamin}`.toLowerCase();
+        if (!hay.includes(q)) return false;
       }
       return true;
     });
   }, [
-    records,
-    workbenchTab,
-    selectedWard,
-    selectedStatus,
-    selectedTimeliness,
+    allPatients,
+    serviceScope,
+    selectedUnit,
+    selectedDoctor,
     searchQuery,
-    wardMap,
-    doctorMap,
   ]);
 
-  const selectedRecord = useMemo(() => {
-    const inFiltered = filteredRecords.find((r) => r.id === selectedRecordId);
-    if (inFiltered) return inFiltered;
-    return filteredRecords[0] ?? null;
-  }, [filteredRecords, selectedRecordId]);
+  const filteredPatients = scopedPatientsBase;
 
-  const monthlyTrend = useMemo(() => {
-    return MONTHLY_TIMELINESS_TREND.map((item, idx) =>
-      idx === MONTHLY_TIMELINESS_TREND.length - 1
-        ? { ...item, rate: Math.round(kpis.onTimeRate) }
-        : item
-    );
-  }, [kpis.onTimeRate]);
+  // Synchronized Option 1 recap across all 4 cards, dynamically reacting to active filters
+  const overallStats = useMemo(
+    () => computeKlpcmCardsStats(allPatients, scopedPatientsBase, serviceScope),
+    [allPatients, scopedPatientsBase, serviceScope]
+  );
 
-  const speedPoints = useMemo(() => {
-    const series = [...RETURN_SPEED_SERIES.slice(0, -1), kpis.avgReturnDays];
-    const min = 1.0;
-    const max = 3.2;
-    const width = 260;
-    const height = 74;
-    return series.map((val, idx) => {
-      const x = 10 + (idx / (series.length - 1)) * (width - 20);
-      // Higher is better (faster return = higher on visual trend curve like reference!)
-      const normalized = Math.max(0, Math.min(1, (max - val) / (max - min)));
-      const y = height - 10 - normalized * (height - 22);
-      return { x, y, val };
-    });
-  }, [kpis.avgReturnDays]);
+  const activeFilterBadgeLabel = useMemo(() => {
+    const parts: string[] = [];
+    if (serviceScope === 'ranap') parts.push('Rawat Inap');
+    else if (serviceScope === 'rajal') parts.push('Rawat Jalan');
+    else if (serviceScope === 'igd') parts.push('IGD');
+    if (selectedUnit !== 'all') {
+      const unitObj = unitOptions.find((u) => u.id === selectedUnit);
+      parts.push(unitObj?.nama || 'Unit');
+    }
+    if (selectedDoctor !== 'all') parts.push(selectedDoctor);
+    if (searchQuery.trim()) parts.push(`"${searchQuery.trim()}"`);
+    if (parts.length === 0) return null;
+    if (parts.length === 1) return parts[0];
+    return `${parts.length} filter aktif`;
+  }, [
+    serviceScope,
+    selectedUnit,
+    unitOptions,
+    selectedDoctor,
+    searchQuery,
+  ]);
 
-  const linePath = useMemo(() => {
-    return speedPoints
-      .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-      .join(' ');
-  }, [speedPoints]);
-
-  function resetAllFilters() {
-    setSelectedWard('all');
-    setSelectedStatus('all');
-    setSelectedTimeliness('all');
-    setSearchQuery('');
-    setWorkbenchTab('all');
-  }
-
-  function statusLabel(status: RecordStatus): string {
-    if (status === 'lengkap') return 'Lengkap';
-    if (status === 'ke_dpjp') return 'Ke DPJP';
-    return 'Belum Lengkap';
-  }
-
-  function handleSaveNote(e: React.FormEvent) {
-    e.preventDefault();
-    if (!selectedRecord || !noteDraft.trim()) return;
-    onAddNote(selectedRecord.id, noteDraft.trim());
-    setNoteDraft('');
-    setIsAddingNote(false);
-  }
+  const totalPages = Math.max(1, Math.ceil(filteredPatients.length / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const paginatedPatients = useMemo(() => {
+    const startIdx = (safePage - 1) * pageSize;
+    return filteredPatients.slice(startIdx, startIdx + pageSize);
+  }, [filteredPatients, safePage, pageSize]);
 
   return (
-    <div className="space-y-6">
-      {/* Row 1: Page Header */}
-      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3.5 sm:gap-4">
-        <div>
-          <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-[#0F4ABE] leading-tight text-balance">
-            Assembling &amp; KLPCM
+    <div className="flex flex-col gap-4 sm:gap-5">
+      {/* Header Banner */}
+      <div className="neu-card rounded-[22px] sm:rounded-[26px] p-4 sm:p-5 border-t-4 border-t-[#02499C]">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+          <h1 className="font-heading text-lg sm:text-2xl font-bold tracking-tight text-black">
+            Monitoring &amp; Rekap KLPCM
           </h1>
-          <p className="mt-1 text-xs sm:text-sm text-[#5C647D]">
-            Pantau kelengkapan formulir rekam medis, ketepatan pengembalian 2×24 jam, dan tindak lanjut DPJP.
-          </p>
         </div>
 
-        <div className="no-print flex items-center gap-2.5 w-full sm:w-auto shrink-0">
-          <button
-            type="button"
-            onClick={resetAllFilters}
-            aria-label="Reset semua filter"
-            title="Reset filter"
-            className="neu-pill-3d flex h-11 w-11 items-center justify-center rounded-full text-[#0A1638] hover:text-[#0F4ABE] shrink-0 cursor-pointer"
-          >
-            <SlidersHorizontal className="h-4 w-4" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            onClick={onOpenNewModal}
-            className="btn-blue-3d flex-1 sm:flex-initial inline-flex min-h-[44px] items-center justify-center gap-2 rounded-full px-5 py-2.5 text-sm font-semibold text-white whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4ABE] focus-visible:ring-offset-2"
-          >
-            <Plus className="h-4 w-4 text-white" aria-hidden="true" />
-            <span>Input Berkas RM</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Row 2: 4-Card Physical 3D Bento KPI Strip */}
-      <section
-        aria-label="Ringkasan indikator assembling dan efisiensi rawat inap"
-        className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4"
-      >
-        {/* Card 1: Incomplete KLPCM */}
-        <article className="neu-card relative flex flex-col justify-between overflow-hidden rounded-[24px] pt-5 transition-transform duration-200 hover:-translate-y-1">
-          <div className="px-5">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-semibold text-[#4A5472]">
-                Belum Lengkap (KLPCM)
-              </h2>
-              <span className="neu-pill-3d flex h-8 w-8 items-center justify-center rounded-xl text-[#E5484D]">
-                <AlertCircle className="h-4 w-4" aria-hidden="true" />
-              </span>
-            </div>
-            <p className="mt-2 text-2xl sm:text-[28px] font-bold tracking-tight text-[#0A1638] tabular-nums">
-              {kpis.incompleteCount + kpis.dpjpCount}{' '}
-              <span className="text-base font-medium text-[#5C647D]">berkas</span>
-            </p>
-            <p className="mt-1 text-xs font-medium text-[#D9383A] tabular-nums">
-              {kpis.klpcmRate}% KLPCM · {kpis.dpjpCount} sedang di DPJP
-            </p>
-          </div>
-          <div className="relative mt-4 h-28 w-full overflow-hidden">
-            <Image
-              src={MEDICAL_DESK_IMAGE}
-              alt="Meja kerja assembling dan berkas rekam medis rumah sakit"
-              fill
-              sizes="(max-width: 768px) 100vw, 25vw"
-              referrerPolicy="no-referrer"
-              className="object-cover object-center"
-              priority
-            />
-          </div>
-        </article>
-
-        {/* Card 2: Return Timeliness (<= 2x24 jam) with solid Cobalt Blue bars */}
-        <article className="neu-card flex flex-col justify-between rounded-[24px] p-5 transition-transform duration-200 hover:-translate-y-1">
-          <div>
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-semibold text-[#4A5472]">
-                Ketepatan Kembali ≤ 2×24 Jam
-              </h2>
-              <span className="neu-pill-3d flex h-8 w-8 items-center justify-center rounded-xl text-[#0F4ABE]">
-                <Calendar className="h-4 w-4" aria-hidden="true" />
-              </span>
-            </div>
-            <p className="mt-2 text-2xl sm:text-[28px] font-bold tracking-tight text-[#0A1638] tabular-nums">
-              {kpis.onTimeRate}%
-            </p>
-            <p className="mt-1 text-xs font-semibold text-[#0F4ABE] tabular-nums">
-              {kpis.onTimeCount}/{kpis.totalRecords} berkas tepat waktu · Target ≥ 80%
-            </p>
-          </div>
-
-          <div
-            className="mt-5 flex items-end justify-between gap-2 h-24 pt-2"
-            aria-label="Grafik tren ketepatan pengembalian berkas 7 bulan terakhir"
-          >
-            {monthlyTrend.map((item, idx) => {
-              const isLatest = idx === monthlyTrend.length - 1;
-              const heightPct = Math.max(
-                18,
-                Math.min(100, Math.round(((item.rate - 64) / 26) * 85 + 15))
-              );
+        {/* Service Scope Tabs + Date Range Controls */}
+        <div className="mt-4 pt-3.5 border-t border-[#E4E7EE] flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          {/* Service Scope Pills */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: 'Semua Layanan', count: serviceCounts.all },
+                { id: 'ranap', label: 'Rawat Inap', count: serviceCounts.ranap },
+                { id: 'rajal', label: 'Rawat Jalan', count: serviceCounts.rajal },
+                { id: 'igd', label: 'IGD', count: serviceCounts.igd },
+              ] as const
+            ).map((svc) => {
+              const active = serviceScope === svc.id;
               return (
-                <div
-                  key={item.month}
-                  className="flex flex-1 flex-col items-center gap-1.5 h-full justify-end"
+                <button
+                  key={svc.id}
+                  type="button"
+                  onClick={() => {
+                    setServiceScope(svc.id);
+                    setSelectedUnit('all');
+                    setPage(1);
+                  }}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                    active
+                      ? 'btn-blue-3d text-white'
+                      : 'neu-pill-3d text-black hover:text-[#02499C]'
+                  }`}
                 >
-                  <div className="w-full flex justify-center items-end h-[72px]">
-                    <div
-                      title={`${item.month}: ${item.rate}%`}
-                      style={{ height: `${heightPct}%` }}
-                      className={`w-3.5 rounded-full transition-all duration-300 ${
-                        isLatest
-                          ? 'bg-[#0F4ABE] shadow-[0_6px_12px_-3px_rgba(15,74,190,0.45)]'
-                          : 'bg-[#BFD3F8]'
-                      }`}
-                    />
-                  </div>
-                  <span className="text-[10px] font-medium text-[#5C647D]">
-                    {item.month}
+                  <span>{svc.label}</span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 font-mono text-[10px] tabular-nums ${
+                      active
+                        ? 'bg-[#FDB0DC] text-black'
+                        : 'bg-[#E9EEF5] text-[#4A5472]'
+                    }`}
+                  >
+                    {svc.count}
                   </span>
-                </div>
+                </button>
               );
             })}
           </div>
-        </article>
 
-        {/* Card 3: Average Return Time */}
-        <article className="neu-card flex flex-col justify-between rounded-[24px] p-5 transition-transform duration-200 hover:-translate-y-1">
-          <div>
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-semibold text-[#4A5472]">
-                Rata-rata Waktu Kembali
-              </h2>
-              <span className="neu-pill-3d flex h-8 w-8 items-center justify-center rounded-xl text-[#B45309]">
-                <Clock className="h-4 w-4" aria-hidden="true" />
-              </span>
-            </div>
-            <p className="mt-2 text-2xl sm:text-[28px] font-bold tracking-tight text-[#0A1638] tabular-nums">
-              {kpis.avgReturnDays}{' '}
-              <span className="text-base font-medium text-[#5C647D]">hari</span>
-            </p>
-            <p className="mt-1 text-xs font-semibold text-[#0F4ABE]">
-              Standar mutu RS ≤ 2,0 hari setelah pulang
-            </p>
-          </div>
-
-          <div className="mt-4 h-24 w-full flex items-end">
-            <svg
-              viewBox="0 0 260 76"
-              className="h-full w-full overflow-visible"
-              role="img"
-              aria-label={`Tren percepatan pengembalian berkas, rata-rata saat ini ${kpis.avgReturnDays} hari`}
-            >
-              <path
-                d={`${linePath} L 250 72 L 10 72 Z`}
-                fill="#0F4ABE"
-                fillOpacity="0.08"
-              />
-              <path
-                d={linePath}
-                fill="none"
-                stroke="#0F4ABE"
-                strokeWidth="2.4"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              />
-              {speedPoints.map((pt, i) => (
-                <circle
-                  key={i}
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={i === speedPoints.length - 1 ? 4.5 : 3}
-                  fill={i === speedPoints.length - 1 ? '#0F4ABE' : '#FFFFFF'}
-                  stroke="#0F4ABE"
-                  strokeWidth="2.2"
-                />
-              ))}
-            </svg>
-          </div>
-        </article>
-
-        {/* Card 4: Live Hospital Efficiency BOR + 3 Physical 3D Mini-Tiles */}
-        <article className="neu-card relative flex flex-col justify-between rounded-[24px] p-5 transition-transform duration-200 hover:-translate-y-1">
-          <div>
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-xs font-semibold text-[#4A5472]">
-                Efisiensi RS · BOR Harian
-              </h2>
-              <div className="flex items-center gap-1.5">
-                <span className="neu-pill-3d flex h-8 w-8 items-center justify-center rounded-xl text-[#15803D]">
-                  <BedDouble className="h-4 w-4" aria-hidden="true" />
-                </span>
+          {/* Date Range + Ranap Date Basis */}
+          <div className="flex flex-wrap items-center gap-2">
+            {(serviceScope === 'all' || serviceScope === 'ranap') && (
+              <div className="neu-inset-3d inline-flex items-center rounded-full p-0.5 text-[11px]">
                 <button
                   type="button"
-                  onClick={() => onNavigateTab('sensus')}
-                  aria-label="Buka Sensus Harian"
-                  title="Lihat Sensus Harian"
-                  className="neu-pill-3d flex h-8 w-8 items-center justify-center rounded-xl text-[#0A1638] hover:text-[#0F4ABE] cursor-pointer"
-                >
-                  <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-            </div>
-
-            <div className="mt-2 flex items-baseline gap-2.5">
-              <p className="text-2xl sm:text-[28px] font-bold tracking-tight text-[#0A1638] tabular-nums">
-                {indicators.bor}%
-              </p>
-              <span className="text-xs font-semibold text-[#15803D]">
-                {indicators.isIdealBarberJohnson ? 'Ideal Depkes' : 'Evaluasi'}
-              </span>
-            </div>
-          </div>
-
-          <div className="mt-3 space-y-2.5">
-            <div className="grid grid-cols-3 gap-2">
-              <div className="neu-subcard-3d rounded-2xl p-2.5 flex flex-col justify-between min-h-[72px]">
-                <span className="text-[11px] font-medium text-[#5C647D]">AvLOS</span>
-                <div>
-                  <p className="text-sm font-bold text-[#0A1638] tabular-nums">
-                    {indicators.avlos}
-                  </p>
-                  <p className="text-[10px] text-[#5C647D]">hari</p>
-                </div>
-              </div>
-
-              <div className="btn-blue-3d rounded-2xl p-2.5 text-white flex flex-col justify-between min-h-[72px]">
-                <span className="text-[11px] font-semibold text-white/90">TOI</span>
-                <div>
-                  <p className="text-sm font-bold tabular-nums">{indicators.toi}</p>
-                  <p className="text-[10px] text-white/80">hari</p>
-                </div>
-              </div>
-
-              <div className="neu-subcard-3d rounded-2xl p-2.5 flex flex-col justify-between min-h-[72px]">
-                <span className="text-[11px] font-medium text-[#5C647D]">BTO</span>
-                <div>
-                  <p className="text-sm font-bold text-[#0A1638] tabular-nums">
-                    {indicators.btoAnnual}×
-                  </p>
-                  <p className="text-[10px] text-[#5C647D]">/tahun</p>
-                </div>
-              </div>
-            </div>
-
-            <div className="no-print flex items-center justify-between gap-2">
-              <span className="text-[11px] text-[#5C647D] tabular-nums">
-                {indicators.totalTT} TT · {indicators.periodDays} hr sensus
-              </span>
-              <button
-                type="button"
-                onClick={() => onNavigateTab('sensus')}
-                className="btn-blue-3d rounded-full px-3.5 py-1.5 text-[11px] font-semibold text-white whitespace-nowrap cursor-pointer"
-              >
-                Sensus Harian
-              </button>
-            </div>
-          </div>
-        </article>
-      </section>
-
-      {/* Row 3: Clean Inline 3D Pill Filter Bar */}
-      <section
-        aria-label="Filter berkas rekam medis"
-        className="no-print grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 sm:gap-3"
-      >
-        <div className="col-span-2 sm:col-span-1 flex items-center justify-between sm:justify-start gap-2 pr-1">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-[#0A1638] whitespace-nowrap">
-              Filter aktif
-            </span>
-            <span className="btn-blue-3d flex h-6 min-w-6 items-center justify-center rounded-full px-1.5 text-[11px] font-bold text-white tabular-nums">
-              {activeFilterCount}
-            </span>
-          </div>
-          {activeFilterCount > 0 && (
-            <button
-              type="button"
-              onClick={resetAllFilters}
-              className="sm:hidden neu-pill-3d inline-flex items-center gap-1 rounded-full px-3 py-1.5 text-[11px] font-semibold text-[#0F4ABE] whitespace-nowrap cursor-pointer"
-            >
-              <RotateCcw className="h-3 w-3" aria-hidden="true" />
-              <span>Reset</span>
-            </button>
-          )}
-        </div>
-
-        <select
-          aria-label="Filter ruang perawatan"
-          value={selectedWard}
-          onChange={(e) => setSelectedWard(e.target.value)}
-          className="neu-pill-3d w-full sm:w-auto rounded-full px-3.5 sm:px-4 py-2 text-xs font-medium text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
-        >
-          <option value="all">Semua Ruang Rawat</option>
-          {wards.map((w) => (
-            <option key={w.id} value={w.id}>
-              {w.nama}
-            </option>
-          ))}
-        </select>
-
-        <select
-          aria-label="Filter status kelengkapan"
-          value={selectedStatus}
-          onChange={(e) => setSelectedStatus(e.target.value)}
-          className="neu-pill-3d w-full sm:w-auto rounded-full px-3.5 sm:px-4 py-2 text-xs font-medium text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
-        >
-          <option value="all">Semua Status</option>
-          <option value="belum_lengkap">Belum Lengkap</option>
-          <option value="ke_dpjp">Dikembalikan ke DPJP</option>
-          <option value="lengkap">Lengkap</option>
-        </select>
-
-        <select
-          aria-label="Filter ketepatan waktu kembali"
-          value={selectedTimeliness}
-          onChange={(e) => setSelectedTimeliness(e.target.value)}
-          className="neu-pill-3d col-span-2 sm:col-span-1 w-full sm:w-auto rounded-full px-3.5 sm:px-4 py-2 text-xs font-medium text-[#0A1638] focus:outline-none focus:ring-2 focus:ring-[#0F4ABE] cursor-pointer"
-        >
-          <option value="all">Semua Ketepatan</option>
-          <option value="ontime">Tepat Waktu (≤ 2 hari)</option>
-          <option value="late">Terlambat (&gt; 2 hari)</option>
-        </select>
-
-        <div className="relative col-span-2 sm:flex-1 sm:min-w-[200px]">
-          <input
-            type="search"
-            aria-label="Cari No. RM, nama pasien, atau kode ICD-10"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Cari No. RM / Pasien / ICD-10..."
-            className="neu-inset-3d w-full rounded-full pl-4 pr-10 py-2 text-xs text-[#0A1638] placeholder:text-[#6B7280] focus:border-[#0F4ABE] focus:bg-white focus:outline-none"
-          />
-          <Search
-            className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#5C647D]"
-            aria-hidden="true"
-          />
-        </div>
-
-        {activeFilterCount > 0 && (
-          <button
-            type="button"
-            onClick={resetAllFilters}
-            className="hidden sm:inline-flex neu-pill-3d items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-[#0F4ABE] whitespace-nowrap cursor-pointer"
-          >
-            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Reset</span>
-          </button>
-        )}
-      </section>
-
-      {/* Row 4: Solid Image-2 Cobalt Blue 3D Workbench with Seamless S-Curve Shell Notched Center Tabs */}
-      <section
-        aria-label="Meja kerja audit kelengkapan berkas rekam medis"
-        className="card-blue-3d relative rounded-[24px] sm:rounded-[28px] px-3.5 sm:px-5 pb-5 sm:pb-6 pt-0 text-white"
-      >
-        {/* Top bar with seamless S-curve cutout matching .neu-shell-3d (#EAEAEA) */}
-        <div className="relative flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3 mb-5 pt-4 lg:pt-0">
-          {/* Left Header */}
-          <div className="lg:pt-5">
-            <h2 className="font-heading text-sm font-bold text-white">
-              {workbenchTab === 'klpcm'
-                ? 'Berkas Belum Lengkap'
-                : workbenchTab === 'ke_dpjp'
-                ? 'Berkas Dikembalikan ke DPJP'
-                : workbenchTab === 'lengkap'
-                ? 'Berkas Sudah Lengkap'
-                : 'Semua Berkas Rekam Medis'}
-            </h2>
-            <p className="text-[11px] text-white/80 tabular-nums">
-              Menampilkan {filteredRecords.length} dari {records.length} berkas rawat inap
-            </p>
-          </div>
-
-          {/* Center Smooth S-Curve Notched Cutout Island matching #EAEAEA shell */}
-          <div className="relative mx-auto flex items-start justify-center self-center lg:self-start -mt-[2px]">
-            {/* Left continuous S-curve shoulder */}
-            <svg
-              width="36"
-              height="48"
-              viewBox="0 0 36 48"
-              fill="none"
-              aria-hidden="true"
-              className="hidden sm:block -mr-px shrink-0 text-[#EAEAEA]"
-            >
-              <path
-                d="M 0 0 L 36 0 L 36 48 C 14 48 22 0 0 0 Z"
-                fill="currentColor"
-              />
-            </svg>
-
-            {/* Main neutral-gray notched tray */}
-            <div
-              role="tablist"
-              aria-label="Tab status berkas assembling"
-              className="flex h-auto sm:h-[48px] flex-wrap justify-center sm:flex-nowrap items-center gap-1.5 sm:gap-2 rounded-2xl sm:rounded-none bg-[#EAEAEA] px-2 py-1.5 sm:py-0 text-[#0A1638]"
-            >
-              {(
-                [
-                  { id: 'all', label: 'Semua Berkas' },
-                  { id: 'ke_dpjp', label: 'Ke DPJP', count: kpis.dpjpCount },
-                  {
-                    id: 'klpcm',
-                    label: 'Belum Lengkap',
-                    count: kpis.incompleteCount + kpis.dpjpCount,
-                  },
-                ] as Array<{ id: WorkbenchTab; label: string; count?: number }>
-              ).map((tab) => {
-                const active = workbenchTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setWorkbenchTab(tab.id)}
-                    className={`inline-flex h-[34px] items-center gap-1.5 sm:gap-2.5 rounded-full px-3 sm:px-4 text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4ABE] ${
-                      active
-                        ? 'btn-blue-3d text-white'
-                        : 'neu-pill-3d text-[#0A1638] hover:text-[#0F4ABE]'
-                    }`}
-                  >
-                    <span>{tab.label}</span>
-                    {typeof tab.count === 'number' && (
-                      <span
-                        className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold tabular-nums ${
-                          active
-                            ? 'bg-white text-[#0F4ABE]'
-                            : 'bg-[#E6EEFF] text-[#0F4ABE]'
-                        }`}
-                      >
-                        {tab.count}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                role="tab"
-                aria-selected={workbenchTab === 'lengkap'}
-                onClick={() => setWorkbenchTab('lengkap')}
-                className={`lg:hidden inline-flex h-[34px] items-center gap-1.5 rounded-full px-3 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4ABE] ${
-                  workbenchTab === 'lengkap'
-                    ? 'btn-blue-3d text-white'
-                    : 'neu-pill-3d text-[#0A1638] hover:text-[#0F4ABE]'
-                }`}
-              >
-                <span>Lengkap</span>
-                <span
-                  className={`inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold tabular-nums ${
-                    workbenchTab === 'lengkap'
-                      ? 'bg-white text-[#0F4ABE]'
-                      : 'bg-[#E6EEFF] text-[#0F4ABE]'
+                  onClick={() => setDateBasis('tgl_keluar')}
+                  className={`rounded-full px-2.5 py-1 font-bold transition-colors cursor-pointer ${
+                    dateBasis === 'tgl_keluar'
+                      ? 'bg-[#02499C] text-white'
+                      : 'text-[#4A5472] hover:text-[#02499C]'
                   }`}
                 >
-                  {kpis.completeCount}
-                </span>
-              </button>
-            </div>
+                  Tgl. Pulang
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setDateBasis('tgl_masuk')}
+                  className={`rounded-full px-2.5 py-1 font-bold transition-colors cursor-pointer ${
+                    dateBasis === 'tgl_masuk'
+                      ? 'bg-[#02499C] text-white'
+                      : 'text-[#4A5472] hover:text-[#02499C]'
+                  }`}
+                >
+                  Tgl. Masuk
+                </button>
+              </div>
+            )}
 
-            {/* Right continuous S-curve shoulder */}
-            <svg
-              width="36"
-              height="48"
-              viewBox="0 0 36 48"
-              fill="none"
-              aria-hidden="true"
-              className="hidden sm:block -ml-px shrink-0 text-[#EAEAEA]"
-            >
-              <path
-                d="M 36 0 L 0 0 L 0 48 C 22 48 14 0 36 0 Z"
-                fill="currentColor"
+            <div className="flex items-center gap-1.5 rounded-full border border-[#D4DCE8] bg-[#F8FAFC] px-3 py-1 text-xs">
+              <input
+                type="date"
+                aria-label="Tanggal awal periode KLPCM"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="bg-transparent font-mono text-[11.5px] font-semibold text-black focus:outline-none"
               />
-            </svg>
+              <span className="text-[#64748B] font-bold">s.d.</span>
+              <input
+                type="date"
+                aria-label="Tanggal akhir periode KLPCM"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="bg-transparent font-mono text-[11.5px] font-semibold text-black focus:outline-none"
+              />
+            </div>
           </div>
+        </div>
+      </div>
 
-          {/* Right Action Controls */}
-          <div className="hidden lg:flex items-center justify-end gap-2 lg:pt-4 min-w-[160px]">
-            <button
-              type="button"
-              onClick={() =>
-                setWorkbenchTab((prev) =>
-                  prev === 'lengkap' ? 'klpcm' : 'lengkap'
-                )
-              }
-              aria-pressed={workbenchTab === 'lengkap'}
-              className={`btn-orange-on-blue rounded-full px-3.5 py-1.5 text-[11px] font-extrabold text-[#0A1638] whitespace-nowrap cursor-pointer ${
-                workbenchTab === 'lengkap' ? 'ring-2 ring-white' : ''
-              }`}
-            >
-              Lengkap ({kpis.completeCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => window.print()}
-              aria-label="Cetak daftar antrean assembling"
-              title="Cetak daftar"
-              className="btn-orange-on-blue flex h-9 w-9 items-center justify-center rounded-full text-[#0A1638] cursor-pointer"
-            >
-              <Printer className="h-4 w-4" aria-hidden="true" />
-            </button>
+      {/* Offline Last-Synced Cache Notice (shown only when SIMRS LAN is unreachable) */}
+      {recap?.offline && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-[#BFD3EB] bg-[#F1F6FC] px-4 py-2.5 text-xs text-[#1E3A5F]">
+          <div className="flex items-center gap-2 min-w-0">
+            <WifiOff className="h-4 w-4 shrink-0 text-[#02499C]" aria-hidden="true" />
+            {recap.fromCache && recap.kpis.totalBerkas > 0 ? (
+              <span>
+                <strong>Mode Offline (di luar LAN RSUD)</strong> — menampilkan data sinkron SIMRS terakhir pada{' '}
+                <strong className="text-[#02499C]">
+                  {formatSyncTimestamp(recap.syncedAt)}
+                </strong>
+                {recap.cacheFallbackFromPeriod
+                  ? ` (periode tersimpan: ${recap.startDate} s.d. ${recap.endDate})`
+                  : '.'}
+              </span>
+            ) : (
+              <span>
+                <strong>Mode Offline (di luar LAN RSUD)</strong> — belum ada data sinkron SIMRS tersimpan untuk periode ini.
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Overall Percentage Recap Cards — Unified Option 1 & Filter-Synchronized */}
+      <section
+        aria-label="Rekapan persentase kelengkapan RME terintegrasi"
+        className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-3.5"
+      >
+        <div className="neu-card rounded-2xl p-4 border-t-4 border-t-[#02499C] flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-[#5C647D]">
+                {overallStats.isFiltered
+                  ? 'Kelengkapan RME (Filter)'
+                  : 'Kelengkapan RME Keseluruhan'}
+              </p>
+              {activeFilterBadgeLabel && (
+                <span className="max-w-[130px] truncate rounded-full bg-[#EAF2FB] px-2 py-0.5 text-[10px] font-bold text-[#02499C]">
+                  {activeFilterBadgeLabel}
+                </span>
+              )}
+            </div>
+            <p className="mt-1.5 font-heading text-2xl sm:text-[26px] font-extrabold text-[#02499C] tabular-nums">
+              {overallStats.overall.totalBerkas > 0
+                ? `${overallStats.overall.docsFilledPct}%`
+                : '—'}
+            </p>
+          </div>
+          <div className="mt-2.5">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[#DCE8F6]">
+              <div
+                style={{
+                  width: `${Math.min(100, overallStats.overall.docsFilledPct)}%`,
+                }}
+                className="h-full rounded-full bg-[#02499C] transition-all duration-300"
+              />
+            </div>
+            <p className="mt-1.5 text-[11px] text-[#5C647D] tabular-nums">
+              <strong className="text-black">
+                {overallStats.overall.filledDocsTotal.toLocaleString('id-ID')}
+              </strong>{' '}
+              / {overallStats.overall.mandatoryDocsTotal.toLocaleString('id-ID')} dok wajib ·{' '}
+              <strong className="text-black">
+                {overallStats.overall.totalBerkas.toLocaleString('id-ID')}
+              </strong>{' '}
+              berkas
+            </p>
           </div>
         </div>
 
-        {/* Master-Detail Split */}
-        {filteredRecords.length === 0 ? (
-          <div className="rounded-[22px] border border-white/25 bg-white/12 px-6 py-12 text-center shadow-[inset_0_1px_1px_rgba(255,255,255,0.25)]">
-            <p className="text-base font-semibold text-white">
-              Tidak ada berkas yang cocok dengan filter saat ini
+        <div className="rounded-2xl p-4 bg-[#F4F7FB] border-2 border-[#C8D8EC] border-t-4 border-t-[#7093BD] shadow-xs flex flex-col justify-between">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wide text-[#3F597A]">
+              Dokumen Wajib Terisi
             </p>
-            <p className="mt-1 text-xs text-white/80">
-              Ubah kata kunci pencarian, pindah tab status, atau input berkas RM baru.
+            <p className="mt-1.5 font-heading text-2xl sm:text-[26px] font-extrabold text-[#166534] tabular-nums">
+              {overallStats.overall.totalBerkas > 0
+                ? `${overallStats.overall.docsFilledPct}%`
+                : '—'}
             </p>
-            <div className="mt-4 flex items-center justify-center gap-3">
-              <button
-                type="button"
-                onClick={resetAllFilters}
-                className="btn-orange-on-blue rounded-full px-4 py-2 text-xs font-extrabold text-[#0A1638] cursor-pointer"
-              >
-                Tampilkan Semua Berkas
-              </button>
-              <button
-                type="button"
-                onClick={onOpenNewModal}
-                className="btn-orange-on-blue rounded-full px-4 py-2 text-xs font-extrabold text-[#0A1638] cursor-pointer"
-              >
-                + Input Berkas RM
-              </button>
-            </div>
           </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-            {/* Left Master List */}
-            <div className="no-scrollbar lg:col-span-5 flex flex-col gap-3 max-h-[470px] overflow-y-auto px-0.5 py-0.5">
-              {filteredRecords.map((rec) => {
-                const isSelected = selectedRecord?.id === rec.id;
-                const ward = wardMap.get(rec.ruangId);
-                const doc = doctorMap.get(rec.dpjpId);
-                const summary = calculateChecklistSummary(rec.checklist);
-                const returnDays = calculateReturnDays(rec.tglPulang, rec.tglKembaliRM);
-
-                return (
-                  <button
-                    key={rec.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedRecordId(rec.id);
-                      setIsAddingNote(false);
-                    }}
-                    aria-pressed={isSelected}
-                    className={`w-full flex items-center justify-between gap-3 rounded-[20px] px-4 py-3.5 text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-                      isSelected
-                        ? 'neu-card text-[#0A1638]'
-                        : 'border border-white/22 bg-white/12 text-white shadow-[inset_0_1px_1px_rgba(255,255,255,0.22),0_6px_14px_-4px_rgba(4,24,84,0.28)] hover:bg-white/20'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="relative h-10 w-10 overflow-hidden rounded-full bg-[#EAEAEA] shrink-0 ring-2 ring-white/30">
-                        {doc && (
-                          <Image
-                            src={AVATAR_IMAGES[doc.avatarKey]}
-                            alt={doc.nama}
-                            fill
-                            sizes="40px"
-                            referrerPolicy="no-referrer"
-                            className="object-cover object-top"
-                          />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="font-mono text-sm font-semibold tracking-tight truncate">
-                          {rec.noRM}
-                        </p>
-                        <p
-                          className={`text-[11px] truncate ${
-                            isSelected ? 'text-[#5C647D]' : 'text-white/80'
-                          }`}
-                        >
-                          {rec.namaPasien} · {ward?.nama ?? '-'} ({returnDays} hr)
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-3 shrink-0">
-                      <span
-                        className={`hidden sm:inline-block rounded-full px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
-                          isSelected
-                            ? 'btn-blue-3d text-white'
-                            : rec.status === 'lengkap'
-                            ? 'bg-[#EAF8EF] text-[#15803D]'
-                            : rec.status === 'ke_dpjp'
-                            ? 'bg-[#FEF3C7] text-[#B45309]'
-                            : 'bg-white/22 text-white'
-                        }`}
-                      >
-                        {statusLabel(rec.status)}
-                      </span>
-                      <div className="text-right tabular-nums">
-                        <p className="text-sm font-bold">
-                          {summary.completed}/{summary.total}
-                        </p>
-                        <p
-                          className={`text-[10px] ${
-                            isSelected ? 'text-[#0F4ABE]' : 'text-white/75'
-                          }`}
-                        >
-                          {summary.percentage}%
-                        </p>
-                      </div>
-                    </div>
-                  </button>
-                );
-              })}
+          <div className="mt-2.5">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[#DCE6F3]">
+              <div
+                style={{
+                  width: `${Math.min(100, overallStats.overall.docsFilledPct)}%`,
+                }}
+                className="h-full rounded-full bg-[#16A34A] transition-all duration-300"
+              />
             </div>
+            <p className="mt-1.5 text-[11px] font-semibold text-[#166534] tabular-nums">
+              {overallStats.overall.filledDocsTotal.toLocaleString('id-ID')} dari{' '}
+              {overallStats.overall.mandatoryDocsTotal.toLocaleString('id-ID')} dokumen terisi
+            </p>
+            <p className="mt-0.5 text-[10.5px] text-[#475569] tabular-nums">
+              {overallStats.overall.lengkapCount.toLocaleString('id-ID')} berkas lengkap 100% (
+              {overallStats.overall.lengkapPct}%)
+            </p>
+          </div>
+        </div>
 
-            {/* Right Physical 3D White Detail Inspection Card */}
-            {selectedRecord && (() => {
-              const ward = wardMap.get(selectedRecord.ruangId);
-              const doc = doctorMap.get(selectedRecord.dpjpId);
-              const summary = calculateChecklistSummary(selectedRecord.checklist);
-              const returnDays = calculateReturnDays(
-                selectedRecord.tglPulang,
-                selectedRecord.tglKembaliRM
-              );
-              const onTime = isReturnOnTime(
-                selectedRecord.tglPulang,
-                selectedRecord.tglKembaliRM
-              );
-              const los = calculateLOS(
-                selectedRecord.tglMasuk,
-                selectedRecord.tglPulang
-              );
+        <div className="rounded-2xl p-4 bg-[#FFF5FB] border-2 border-[#F8CEE6] border-t-4 border-t-[#FDB0DC] shadow-xs flex flex-col justify-between">
+          <div>
+            <p className="text-[11px] font-bold uppercase tracking-wide text-[#991B1B]">
+              Belum Terisi (KLPCM)
+            </p>
+            <p className="mt-1.5 font-heading text-2xl sm:text-[26px] font-extrabold text-[#991B1B] tabular-nums">
+              {overallStats.overall.totalBerkas > 0
+                ? `${overallStats.overall.docsMissingPct}%`
+                : '—'}
+            </p>
+          </div>
+          <div className="mt-2.5">
+            <div className="h-2 w-full overflow-hidden rounded-full bg-[#FCE3F2]">
+              <div
+                style={{
+                  width: `${Math.min(100, overallStats.overall.docsMissingPct)}%`,
+                }}
+                className="h-full rounded-full bg-[#E47AB6] transition-all duration-300"
+              />
+            </div>
+            <p className="mt-1.5 text-[11px] font-semibold text-[#991B1B] tabular-nums">
+              {overallStats.overall.missingDocsTotal.toLocaleString('id-ID')} dokumen wajib masih kosong
+            </p>
+            <p className="mt-0.5 text-[10.5px] text-[#7F1D1D] tabular-nums">
+              {overallStats.overall.klpcmCount.toLocaleString('id-ID')} berkas belum lengkap (
+              {overallStats.overall.klpcmPct}%)
+            </p>
+          </div>
+        </div>
 
+        <div className="neu-card rounded-2xl p-4 border-2 border-[#C8D8EC] border-t-4 border-t-[#02499C] flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[11px] font-bold uppercase tracking-wide text-[#475569]">
+              Rekap per Layanan
+            </p>
+            {serviceScope !== 'all' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setServiceScope('all');
+                  setSelectedUnit('all');
+                  setPage(1);
+                }}
+                className="rounded-full bg-[#EAF2FB] px-2 py-0.5 text-[10px] font-bold text-[#02499C] hover:bg-[#D6E6F9] cursor-pointer"
+              >
+                Semua
+              </button>
+            )}
+          </div>
+          <div className="mt-2 space-y-1.5 text-xs">
+            {(
+              [
+                {
+                  id: 'ranap' as const,
+                  label: 'Rawat Inap',
+                  stat: overallStats.ranap,
+                  bar: 'bg-[#02499C]',
+                },
+                {
+                  id: 'rajal' as const,
+                  label: 'Rawat Jalan',
+                  stat: overallStats.rajal,
+                  bar: 'bg-[#7093BD]',
+                },
+                {
+                  id: 'igd' as const,
+                  label: 'IGD',
+                  stat: overallStats.igd,
+                  bar: 'bg-[#E47AB6]',
+                },
+              ] as const
+            ).map((svc) => {
+              const isSelected = serviceScope === svc.id;
+              const isDimmedByScope = serviceScope !== 'all' && !isSelected;
               return (
-                <div className="neu-card lg:col-span-7 flex flex-col justify-between rounded-[24px] p-5 sm:p-6 text-[#0A1638]">
-                  {/* Top 3-column metadata header */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pb-5 border-b border-[#E4E7EE]">
-                    <div>
-                      <p className="text-[11px] font-medium text-[#5C647D]">
-                        Detail Berkas RM
-                      </p>
-                      <div className="mt-1 flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-xl font-bold tracking-tight text-[#0F4ABE]">
-                          {selectedRecord.noRM}
+                <button
+                  key={svc.id}
+                  type="button"
+                  onClick={() => {
+                    setServiceScope(isSelected ? 'all' : svc.id);
+                    setSelectedUnit('all');
+                    setPage(1);
+                  }}
+                  className={`w-full text-left group rounded-lg transition-all cursor-pointer ${
+                    isSelected
+                      ? 'bg-[#EAF2FB] px-2 py-1 ring-1 ring-[#02499C]/35'
+                      : isDimmedByScope
+                        ? 'opacity-50 hover:opacity-90 px-1 py-0.5'
+                        : 'px-1 py-0.5 hover:bg-[#F5F8FC]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-semibold text-black group-hover:text-[#02499C]">
+                      {svc.label}{' '}
+                      {!isDimmedByScope && (
+                        <span className="text-[#64748B] font-normal tabular-nums">
+                          ({svc.stat.totalBerkas})
                         </span>
-                        <span className="rounded-full bg-[#E8EEFF] px-2.5 py-0.5 text-[11px] font-bold text-[#0F4ABE]">
-                          {statusLabel(selectedRecord.status)}
-                        </span>
-                      </div>
-                      <p className="mt-1.5 text-xs font-medium text-[#0A1638]">
-                        {selectedRecord.namaPasien} · {selectedRecord.usia} th (
-                        {selectedRecord.jenisKelamin})
-                      </p>
-                      <p className="mt-0.5 text-[11px] text-[#5C647D] tabular-nums">
-                        Pulang {formatIndonesianDate(selectedRecord.tglPulang)} ·{' '}
-                        {onTime ? 'Tepat waktu' : 'Terlambat'} ({returnDays} hari)
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-[11px] font-medium text-[#5C647D]">
-                        Ruang &amp; Diagnosa ICD-10
-                      </p>
-                      <p className="mt-1 text-base font-bold text-[#0A1638]">
-                        {ward?.nama ?? '-'}
-                      </p>
-                      <p className="text-xs text-[#5C647D]">{ward?.kelas ?? '-'}</p>
-                      <p className="mt-1.5 text-xs text-[#0A1638] leading-snug">
-                        <span className="font-mono font-semibold text-[#0F4ABE]">
-                          {selectedRecord.diagnosaKode}
-                        </span>{' '}
-                        · {selectedRecord.diagnosaNama}
-                      </p>
-                    </div>
-
-                    <div>
-                      <p className="text-[11px] font-medium text-[#5C647D]">
-                        Dokter DPJP
-                      </p>
-                      <div className="mt-1.5 flex items-center gap-2.5">
-                        <div className="relative h-10 w-10 overflow-hidden rounded-full bg-[#EAEAEA] shrink-0 ring-2 ring-[#0F4ABE]/20">
-                          {doc && (
-                            <Image
-                              src={AVATAR_IMAGES[doc.avatarKey]}
-                              alt={doc.nama}
-                              fill
-                              sizes="40px"
-                              referrerPolicy="no-referrer"
-                              className="object-cover object-top"
-                            />
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-xs font-bold text-[#0A1638] leading-snug">
-                            {doc?.nama ?? '-'}
-                          </p>
-                          <p className="text-[11px] text-[#5C647D] truncate">
-                            {doc?.spesialisasi ?? '-'}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
+                      )}
+                    </span>
+                    {isDimmedByScope ? (
+                      <span className="text-[10px] font-medium text-[#64748B]">
+                        Di luar filter
+                      </span>
+                    ) : (
+                      <span className="font-mono font-bold text-[#02499C] tabular-nums">
+                        {svc.stat.totalBerkas > 0
+                          ? `${svc.stat.docsFilledPct}%`
+                          : '—'}
+                      </span>
+                    )}
                   </div>
-
-                  {/* Middle Interactive 3D Tactile KLPCM Checklist Grid */}
-                  <div className="my-5">
-                    <div className="flex items-center justify-between mb-3">
-                      <p className="text-xs font-semibold text-[#0A1638]">
-                        Ceklis Kelengkapan Formulir (klik item untuk ubah status)
-                      </p>
-                      <span className="text-xs font-mono font-bold text-[#0F4ABE] tabular-nums">
-                        {summary.completed}/{summary.total} Lengkap
+                  {!isDimmedByScope && (
+                    <div className="mt-0.5 flex items-center gap-2">
+                      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[#E8ECF2]">
+                        <div
+                          style={{
+                            width: `${Math.min(100, svc.stat.docsFilledPct)}%`,
+                          }}
+                          className={`h-full rounded-full ${svc.bar}`}
+                        />
+                      </div>
+                      <span className="text-[9.5px] font-mono text-[#64748B] tabular-nums shrink-0">
+                        {svc.stat.filledDocsTotal.toLocaleString('id-ID')}/
+                        {svc.stat.mandatoryDocsTotal.toLocaleString('id-ID')}
                       </span>
                     </div>
-
-                    <div className="grid grid-cols-2 xl:grid-cols-3 gap-2.5 sm:gap-3">
-                      {selectedRecord.checklist.map((item) => (
-                        <button
-                          key={item.id}
-                          type="button"
-                          onClick={() =>
-                            onToggleChecklistItem(selectedRecord.id, item.id)
-                          }
-                          aria-pressed={item.completed}
-                          className={`group flex flex-col justify-between rounded-2xl p-3 sm:p-3.5 text-left transition-all duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#0F4ABE] ${
-                            item.completed
-                              ? 'neu-subcard-3d hover:-translate-y-0.5'
-                              : 'bg-gradient-to-b from-[#FFFDF7] to-[#FEF3C7]/70 border border-[#F59E0B]/45 shadow-[inset_0_2px_2px_rgba(255,255,255,0.9),0_8px_16px_-6px_rgba(217,119,6,0.22)] hover:-translate-y-0.5'
-                          }`}
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-bold text-[#0A1638]">
-                              {item.completed ? 'Lengkap' : 'Kurang'}
-                            </span>
-                            {item.completed ? (
-                              <CheckCircle2
-                                className="h-4 w-4 text-[#15803D] shrink-0"
-                                aria-hidden="true"
-                              />
-                            ) : (
-                              <AlertCircle
-                                className="h-4 w-4 text-[#D97706] shrink-0"
-                                aria-hidden="true"
-                              />
-                            )}
-                          </div>
-                          <div className="mt-2.5">
-                            <p className="text-xs font-semibold text-[#0A1638] leading-snug">
-                              {item.label}
-                            </p>
-                            <p className="text-[10px] text-[#5C647D] mt-0.5">
-                              {item.category}
-                            </p>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-
-                    {/* Dashed Add Note Box + Existing Notes */}
-                    <div className="mt-3">
-                      {!isAddingNote ? (
-                        <div className="flex flex-col sm:flex-row items-stretch gap-2.5">
-                          <button
-                            type="button"
-                            onClick={() => setIsAddingNote(true)}
-                            className="neu-pill-3d flex items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-semibold text-[#0F4ABE] shrink-0 cursor-pointer"
-                          >
-                            <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Tambah Catatan KLPCM</span>
-                          </button>
-                          {selectedRecord.catatanTambahan.length > 0 && (
-                            <div className="neu-inset-3d flex-1 rounded-2xl px-3.5 py-2 text-[11px] text-[#0A1638]">
-                              <span className="font-semibold text-[#0F4ABE]">Catatan terakhir:</span>{' '}
-                              {selectedRecord.catatanTambahan[0].text}
-                            </div>
-                          )}
-                        </div>
-                      ) : (
-                        <form
-                          onSubmit={handleSaveNote}
-                          className="neu-inset-3d flex flex-wrap items-center gap-2 rounded-2xl p-2.5"
-                        >
-                          <input
-                            type="text"
-                            aria-label="Tulis catatan KLPCM untuk berkas ini"
-                            value={noteDraft}
-                            onChange={(e) => setNoteDraft(e.target.value)}
-                            placeholder="Contoh: Paraf DPJP di resume medis belum lengkap..."
-                            autoFocus
-                            className="flex-1 min-w-[200px] rounded-xl border border-[#D9DCE3] bg-white px-3 py-2 text-xs text-[#0A1638] placeholder:text-[#8E95A9] focus:border-[#0F4ABE] focus:outline-none"
-                          />
-                          <button
-                            type="submit"
-                            className="btn-blue-3d rounded-full px-4 py-1.5 text-xs font-bold text-white cursor-pointer"
-                          >
-                            Simpan
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setIsAddingNote(false);
-                              setNoteDraft('');
-                            }}
-                            className="rounded-full px-3 py-1.5 text-xs font-medium text-[#5C647D] hover:text-[#0A1638] cursor-pointer"
-                          >
-                            Batal
-                          </button>
-                        </form>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Bottom Summary & Action Footer */}
-                  <div className="flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-[#E4E7EE]">
-                    <div className="flex flex-wrap items-center gap-5 tabular-nums">
-                      <div>
-                        <p className="text-[11px] text-[#5C647D]">Kelengkapan</p>
-                        <p className="text-base font-bold text-[#0A1638]">
-                          {summary.percentage}%
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-[11px] text-[#5C647D]">Lama Rawat</p>
-                        <p className="text-base font-bold text-[#0A1638]">{los} hari</p>
-                      </div>
-                      <div>
-                        <p className="text-[11px] text-[#5C647D]">Petugas Audit</p>
-                        <p className="text-xs font-semibold text-[#0A1638]">
-                          {selectedRecord.petugasAssembling.split(',')[0]}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="no-print flex w-full sm:w-auto items-center gap-2.5">
-                      {selectedRecord.status !== 'lengkap' && (
-                        <button
-                          type="button"
-                          onClick={() => onSendToDpjp(selectedRecord.id)}
-                          aria-label={`Kembalikan berkas ${selectedRecord.noRM} ke DPJP`}
-                          title="Kembalikan ke DPJP untuk dilengkapi"
-                          className="neu-pill-3d flex-1 sm:flex-initial inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-[#0A1638] hover:text-[#0F4ABE] whitespace-nowrap cursor-pointer"
-                        >
-                          <Send className="h-3.5 w-3.5 text-[#0F4ABE]" aria-hidden="true" />
-                          <span>Ke DPJP</span>
-                        </button>
-                      )}
-
-                      {selectedRecord.status !== 'lengkap' ? (
-                        <button
-                          type="button"
-                          onClick={() => onMarkAllComplete(selectedRecord.id)}
-                          className="btn-blue-3d flex-1 sm:flex-initial inline-flex min-h-[40px] items-center justify-center rounded-full px-5 py-2.5 text-xs font-bold text-white whitespace-nowrap cursor-pointer"
-                        >
-                          Tandai Lengkap
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => onReopenRecord(selectedRecord.id)}
-                          className="neu-pill-3d w-full sm:w-auto inline-flex min-h-[40px] items-center justify-center rounded-full px-5 py-2.5 text-xs font-semibold text-[#0F4ABE] whitespace-nowrap cursor-pointer"
-                        >
-                          Buka Revisi
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
+                  )}
+                </button>
               );
-            })()}
+            })}
+          </div>
+        </div>
+      </section>
+
+      {/* Patient List & Filters Card */}
+      <div className="neu-card rounded-[22px] sm:rounded-[26px] p-4 sm:p-5 space-y-4">
+        {/* Search & Dropdown Filters */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div className="relative lg:col-span-2">
+            <Search
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-[#64748B]"
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Cari No. Rawat, No. RM, Nama Pasien, DPJP, Diagnosa..."
+              className="w-full rounded-xl border border-[#D4DCE8] bg-[#F8FAFC] pl-9 pr-3 py-2 text-xs text-black placeholder:text-[#7B859C] focus:border-[#02499C] focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          <select
+            aria-label="Filter Unit atau Ruangan"
+            value={selectedUnit}
+            onChange={(e) => {
+              setSelectedUnit(e.target.value);
+              setPage(1);
+            }}
+            className="rounded-xl border border-[#D4DCE8] bg-[#F8FAFC] px-3 py-2 text-xs font-semibold text-black focus:border-[#02499C] focus:bg-white focus:outline-none cursor-pointer"
+          >
+            <option value="all">Semua Unit / Ruangan ({unitOptions.length})</option>
+            {unitOptions.map((u) => (
+              <option key={u.id} value={u.id}>
+                {u.nama}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filter Dokter DPJP"
+            value={selectedDoctor}
+            onChange={(e) => {
+              setSelectedDoctor(e.target.value);
+              setPage(1);
+            }}
+            className="rounded-xl border border-[#D4DCE8] bg-[#F8FAFC] px-3 py-2 text-xs font-semibold text-black focus:border-[#02499C] focus:bg-white focus:outline-none cursor-pointer"
+          >
+            <option value="all">Semua DPJP ({doctorOptions.length})</option>
+            {doctorOptions.map((d) => (
+              <option key={d} value={d}>
+                {d}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* Active filter reset chip */}
+        {(serviceScope !== 'all' ||
+          selectedUnit !== 'all' ||
+          selectedDoctor !== 'all' ||
+          searchQuery.trim() !== '') && (
+          <div className="flex flex-wrap items-center gap-2 text-[11px]">
+            <span className="font-semibold text-[#5C647D]">Filter aktif:</span>
+            <button
+              type="button"
+              onClick={() => {
+                setServiceScope('all');
+                setSelectedUnit('all');
+                setSelectedDoctor('all');
+                setSearchQuery('');
+                setPage(1);
+              }}
+              className="rounded-full bg-[#FEE2E2] px-2.5 py-0.5 font-bold text-[#991B1B] hover:bg-[#FECACA] cursor-pointer"
+            >
+              Reset Filter
+            </button>
           </div>
         )}
-      </section>
+
+        {/* Loading / Error State */}
+        {loading && !recap && (
+          <div className="flex flex-col items-center justify-center gap-2.5 py-14 text-[#475569]">
+            <Loader2 className="h-7 w-7 animate-spin text-[#02499C]" />
+            <p className="text-xs sm:text-sm font-semibold">
+              Menarik &amp; merekap kelengkapan RME dari database SIMRS Khanza...
+            </p>
+          </div>
+        )}
+
+        {error && (
+          <div className="rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] p-4 text-xs text-[#991B1B]">
+            <strong>Terjadi kendala saat mengambil data RME SIMRS:</strong> {error}
+          </div>
+        )}
+
+        {/* Patient List Table */}
+        {!error && (
+          <div className="space-y-3">
+            <div className="overflow-x-auto rounded-xl border border-[#DDE4EE]">
+              <table className="w-full min-w-[960px] border-collapse text-xs">
+                <thead>
+                  <tr className="bg-[#02499C] text-white">
+                    <th className="px-2.5 py-2.5 text-center font-bold w-11">No.</th>
+                    <th className="px-3 py-2.5 text-left font-bold">No. Rawat &amp; Tanggal</th>
+                    <th className="px-3 py-2.5 text-left font-bold">Pasien &amp; No. RM</th>
+                    <th className="px-3 py-2.5 text-left font-bold">Layanan &amp; Ruangan/Poli</th>
+                    <th className="px-3 py-2.5 text-left font-bold">DPJP Utama</th>
+                    <th className="px-2.5 py-2.5 text-center font-bold">Penjamin</th>
+                    <th className="px-3 py-2.5 text-center font-bold w-36">Kelengkapan RME</th>
+                    <th className="px-2.5 py-2.5 text-center font-bold w-32">Status</th>
+                    <th className="px-2.5 py-2.5 text-center font-bold w-28">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E8EDF4]">
+                  {paginatedPatients.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={9}
+                        className="px-4 py-10 text-center text-xs text-[#64748B]"
+                      >
+                        {loading
+                          ? 'Memuat data kunjungan dari SIMRS...'
+                          : 'Tidak ada data pasien yang cocok dengan filter periode ini.'}
+                      </td>
+                    </tr>
+                  ) : (
+                    paginatedPatients.map((p, idx) => {
+                      const rowNum = (safePage - 1) * pageSize + idx + 1;
+                      return (
+                        <tr
+                          key={`${p.layanan}-${p.noRawat}`}
+                          onClick={() =>
+                            setSelectedPatient({
+                              noRawat: p.noRawat,
+                              layanan: p.layanan,
+                            })
+                          }
+                          className="group bg-white hover:bg-[#F1F6FC] transition-colors cursor-pointer"
+                        >
+                          <td className="px-2.5 py-2.5 text-center font-mono text-[11px] font-semibold text-[#5C647D] tabular-nums">
+                            {rowNum}
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <p className="font-mono text-[11.5px] font-bold text-[#02499C] group-hover:underline">
+                              {p.noRawat}
+                            </p>
+                            <p className="mt-0.5 text-[10.5px] text-[#5C647D] tabular-nums">
+                              {p.layanan === 'ranap'
+                                ? `Msk ${p.tglMasuk}${p.tglPulang ? ` · Plg ${p.tglPulang}` : ' · Dirawat'}`
+                                : `${p.tglMasuk} · ${p.kategori}`}
+                            </p>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <p className="font-bold text-black leading-snug">
+                              {p.namaPasien}{' '}
+                              <span className="font-normal text-[#5C647D]">
+                                ({p.jenisKelamin} / {p.umurText})
+                              </span>
+                            </p>
+                            <p className="mt-0.5 font-mono text-[10.5px] text-[#475569]">
+                              RM: <strong className="text-black">{p.noRM}</strong>
+                              {p.diagnosaKode !== '-' ? ` · ${p.diagnosaKode}` : ''}
+                            </p>
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span
+                                className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${getServiceBadgeClass(
+                                  p.layanan
+                                )}`}
+                              >
+                                {getRecordServiceLabel(p.layanan)}
+                              </span>
+                              <span className="font-bold text-black">
+                                {p.reportingUnitNama}
+                              </span>
+                            </div>
+                            <p className="mt-0.5 text-[10.5px] text-[#5C647D] truncate max-w-[210px]">
+                              {p.nmUnitSimrs}
+                              {p.kelas ? ` · ${p.kelas}` : ''}
+                            </p>
+                          </td>
+                          <td className="px-3 py-2.5 text-[#1E293B] font-medium max-w-[190px] truncate">
+                            {p.dpjp}
+                          </td>
+                          <td className="px-2.5 py-2.5 text-center">
+                            <span className="inline-flex rounded-md bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-bold text-[#334155]">
+                              {p.penjamin}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2.5 text-center">
+                            <div className="flex flex-col items-center gap-1">
+                              <span className="font-mono text-[11px] tabular-nums">
+                                <strong className="text-black">
+                                  {p.filledCount}/{p.totalMandatory}
+                                </strong>{' '}
+                                <span className={getPctTextColor(p.completenessPct)}>
+                                  ({p.completenessPct.toFixed(1)}%)
+                                </span>
+                              </span>
+                              <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[#E2E8F0]">
+                                <div
+                                  style={{
+                                    width: `${Math.min(100, p.completenessPct)}%`,
+                                  }}
+                                  className={`h-full rounded-full ${getPctBarColor(
+                                    p.completenessPct
+                                  )}`}
+                                />
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-2.5 py-2.5 text-center">
+                            {p.isComplete ? (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[#86EFAC] bg-[#DCFCE7] px-2.5 py-0.5 text-[10.5px] font-bold text-[#166534]">
+                                <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                Lengkap
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-[#FCA5A5] bg-[#FEE2E2] px-2.5 py-0.5 text-[10.5px] font-bold text-[#991B1B]">
+                                <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                {p.missingCount} KLPCM
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-2.5 py-2.5 text-center">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedPatient({
+                                  noRawat: p.noRawat,
+                                  layanan: p.layanan,
+                                });
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-[#02499C] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#01397A] transition-colors cursor-pointer"
+                            >
+                              <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>Lihat</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination Footer */}
+            {filteredPatients.length > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#5C647D]">
+                <div className="flex items-center gap-2">
+                  <span className="tabular-nums">
+                    Menampilkan{' '}
+                    <strong className="text-black">
+                      {(safePage - 1) * pageSize + 1}–
+                      {Math.min(safePage * pageSize, filteredPatients.length)}
+                    </strong>{' '}
+                    dari{' '}
+                    <strong className="text-black">
+                      {filteredPatients.length.toLocaleString('id-ID')}
+                    </strong>{' '}
+                    pasien
+                  </span>
+                  <select
+                    aria-label="Jumlah baris per halaman"
+                    value={pageSize}
+                    onChange={(e) => {
+                      setPageSize(Number(e.target.value));
+                      setPage(1);
+                    }}
+                    className="rounded-lg border border-[#D4DCE8] bg-white px-2 py-1 text-[11px] font-semibold text-black cursor-pointer"
+                  >
+                    <option value={25}>25 / hal</option>
+                    <option value={50}>50 / hal</option>
+                    <option value={100}>100 / hal</option>
+                    <option value={500}>500 / hal</option>
+                  </select>
+                </div>
+
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={safePage <= 1}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#D4DCE8] bg-white text-black hover:bg-[#F1F5F9] disabled:opacity-40 cursor-pointer"
+                    aria-label="Halaman sebelumnya"
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                  </button>
+                  <span className="px-2 font-mono text-[11.5px] font-bold text-black tabular-nums">
+                    {safePage} / {totalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={safePage >= totalPages}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#D4DCE8] bg-white text-black hover:bg-[#F1F5F9] disabled:opacity-40 cursor-pointer"
+                    aria-label="Halaman berikutnya"
+                  >
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* Exact SIMRS Status Data RME Per-Patient Modal */}
+      <RmeStatusDetailModal
+        key={selectedPatient ? `${selectedPatient.layanan}-${selectedPatient.noRawat}` : 'closed'}
+        isOpen={Boolean(selectedPatient)}
+        noRawat={selectedPatient?.noRawat ?? null}
+        layanan={selectedPatient?.layanan ?? 'ranap'}
+        onClose={() => setSelectedPatient(null)}
+      />
     </div>
   );
 }

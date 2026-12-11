@@ -22,6 +22,7 @@ import {
   calculateCityVisitTotals,
   calculateRajalTotals,
   calculateVisitReportRowTotal,
+  getLocalCurrentMonthYear,
 } from '@/lib/rm-calculations';
 
 interface VisitReportsViewProps {
@@ -37,6 +38,11 @@ interface VisitReportsViewProps {
   ) => void;
   onUpdateCityVisitYear: (nextYear: number) => void;
   onExportCsv: (filename: string, csvContent: string, description: string) => void;
+  onVisitPeriodChange?: (params: {
+    visitMonth: number;
+    visitYear: number;
+    cityYear: number;
+  }) => void;
 }
 
 const SHEET_TABS: Array<{ id: VisitReportSheetTab; label: string }> = [
@@ -87,22 +93,27 @@ const DEMOGRAPHIC_KEYS: KunjunganNumericKey[] = [
 ];
 
 function parseMonthYearLabel(label: string): { monthIndex: number; year: number } {
+  const current = getLocalCurrentMonthYear();
   const parts = label.trim().split(/\s+/);
   const yearCandidate = Number(parts[parts.length - 1]);
-  const year = !Number.isNaN(yearCandidate) && yearCandidate > 1990 ? yearCandidate : 2026;
+  const year =
+    !Number.isNaN(yearCandidate) && yearCandidate > 1990
+      ? yearCandidate
+      : current.year;
   const monthStr = parts.slice(0, -1).join(' ').toUpperCase();
   const idx = MONTH_NAMES_ID.findIndex(
     (m) => m.toUpperCase() === monthStr
   );
   return {
-    monthIndex: idx >= 0 ? idx + 1 : 6,
+    monthIndex: idx >= 0 ? idx + 1 : current.month,
     year,
   };
 }
 
 function formatTitleCaseMonthYear(label: string): string {
+  const current = getLocalCurrentMonthYear();
   const { monthIndex, year } = parseMonthYearLabel(label);
-  return `${MONTH_NAMES_ID[monthIndex - 1] ?? 'Juni'} ${year}`;
+  return `${MONTH_NAMES_ID[monthIndex - 1] ?? current.monthLabel} ${year}`;
 }
 
 export default function VisitReportsView({
@@ -112,6 +123,7 @@ export default function VisitReportsView({
   onUpdateCityVisitRow,
   onUpdateCityVisitYear,
   onExportCsv,
+  onVisitPeriodChange,
 }: VisitReportsViewProps) {
   const [activeSheet, setActiveSheet] = useState<VisitReportSheetTab>(
     'kunjungan_rajal_ranap'
@@ -164,6 +176,11 @@ export default function VisitReportsView({
   function handleSelectKunjunganPeriod(monthIndex: number, year: number, closeAfter = false) {
     const monthUpper = (MONTH_NAMES_ID[monthIndex - 1] ?? 'JUNI').toUpperCase();
     onUpdateKunjunganBulanLabel(`${monthUpper} ${year}`);
+    onVisitPeriodChange?.({
+      visitMonth: monthIndex,
+      visitYear: year,
+      cityYear: data.kotaLuarKotaYear,
+    });
     if (closeAfter) {
       setPeriodOpen(false);
     }
@@ -296,20 +313,20 @@ export default function VisitReportsView({
   }
 
   const thBlue =
-    'border border-white/35 bg-[#0F4ABE] px-0.5 sm:px-1 py-1.5 sm:py-2 text-center text-[8.5px] sm:text-[9.5px] xl:text-[10.5px] leading-tight font-bold tracking-tight text-white uppercase select-none align-middle';
+    'border border-white/35 bg-[#02499C] px-0.5 sm:px-1 py-1.5 sm:py-2 text-center text-[8.5px] sm:text-[9.5px] xl:text-[10.5px] leading-tight font-bold tracking-tight text-white uppercase select-none align-middle';
   const tdNumCell =
-    'border border-black p-0 text-center font-mono text-[10px] sm:text-[11px] text-[#0A1638] tabular-nums hover:bg-[#F3F7FF] focus-within:bg-[#E8F0FE]';
+    'border border-black p-0 text-center font-mono text-[10px] sm:text-[11px] text-[#000000] tabular-nums hover:bg-[#F3F7FF] focus-within:bg-[#E8F0FE]';
   const tdTotalCell =
-    'border border-black bg-[#D6E4FF] px-0.5 sm:px-1 py-1.5 text-center font-mono text-[10px] sm:text-[11px] font-bold text-[#0A1638] tabular-nums';
+    'border border-black bg-[#E5EDF5] px-0.5 sm:px-1 py-1.5 text-center font-mono text-[10px] sm:text-[11px] font-bold text-[#000000] tabular-nums';
   const numInputClass =
-    'h-6 sm:h-7 w-full bg-transparent px-0.5 text-center font-mono text-[10px] sm:text-[11px] text-[#0A1638] tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none';
+    'h-6 sm:h-7 w-full bg-transparent px-0.5 text-center font-mono text-[10px] sm:text-[11px] text-[#000000] tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none';
 
   return (
     <div className="space-y-4">
       {/* Page Header + Top-Right Period & Export Actions */}
       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3.5 sm:gap-4">
         <div>
-          <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-[#0F4ABE] leading-tight text-balance">
+          <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-[#02499C] leading-tight text-balance">
             LAPORAN KUNJUNGAN &amp; PASIEN
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-[#5C647D]">
@@ -348,7 +365,7 @@ export default function VisitReportsView({
               >
                 {activeSheet === 'kunjungan_rajal_ranap' ? (
                   <>
-                    <div className="mb-3 flex items-center justify-between rounded-xl bg-white/80 px-2.5 py-1.5 border border-[#0F4ABE]/10">
+                    <div className="mb-3 flex items-center justify-between rounded-xl bg-white/80 px-2.5 py-1.5 border border-[#02499C]/10">
                       <button
                         type="button"
                         onClick={() =>
@@ -358,11 +375,11 @@ export default function VisitReportsView({
                           )
                         }
                         aria-label="Tahun sebelumnya"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#0A1638] hover:bg-[#0F4ABE]/10 hover:text-[#0F4ABE] transition-colors cursor-pointer"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#000000] hover:bg-[#02499C]/10 hover:text-[#02499C] transition-colors cursor-pointer"
                       >
                         <ChevronLeft className="h-4 w-4" />
                       </button>
-                      <span className="font-heading text-xs font-bold text-[#0A1638] tabular-nums">
+                      <span className="font-heading text-xs font-bold text-[#000000] tabular-nums">
                         Tahun {parsedKunjunganPeriod.year}
                       </span>
                       <button
@@ -374,7 +391,7 @@ export default function VisitReportsView({
                           )
                         }
                         aria-label="Tahun berikutnya"
-                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#0A1638] hover:bg-[#0F4ABE]/10 hover:text-[#0F4ABE] transition-colors cursor-pointer"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#000000] hover:bg-[#02499C]/10 hover:text-[#02499C] transition-colors cursor-pointer"
                       >
                         <ChevronRight className="h-4 w-4" />
                       </button>
@@ -401,7 +418,7 @@ export default function VisitReportsView({
                             className={`rounded-lg py-1.5 text-[11px] font-bold transition-all cursor-pointer ${
                               active
                                 ? 'btn-blue-3d text-white'
-                                : 'bg-white/75 text-[#0A1638] hover:bg-white hover:text-[#0F4ABE]'
+                                : 'bg-white/75 text-[#000000] hover:bg-white hover:text-[#02499C]'
                             }`}
                           >
                             {mLabel}
@@ -416,7 +433,12 @@ export default function VisitReportsView({
                       Pilih Tahun Laporan Kota &amp; Luar Kota
                     </p>
                     <div className="grid grid-cols-2 gap-1.5">
-                      {[2024, 2025, 2026, 2027].map((yr) => {
+                      {(() => {
+                        const y = getLocalCurrentMonthYear().year;
+                        return Array.from(
+                          new Set([y - 2, y - 1, y, y + 1, data.kotaLuarKotaYear])
+                        ).sort((a, b) => a - b);
+                      })().map((yr) => {
                         const active = data.kotaLuarKotaYear === yr;
                         return (
                           <button
@@ -424,12 +446,17 @@ export default function VisitReportsView({
                             type="button"
                             onClick={() => {
                               onUpdateCityVisitYear(yr);
+                              onVisitPeriodChange?.({
+                                visitMonth: parsedKunjunganPeriod.monthIndex,
+                                visitYear: parsedKunjunganPeriod.year,
+                                cityYear: yr,
+                              });
                               setPeriodOpen(false);
                             }}
                             className={`rounded-xl py-2 text-xs font-bold tabular-nums transition-all cursor-pointer ${
                               active
                                 ? 'btn-blue-3d text-white'
-                                : 'bg-white/75 text-[#0A1638] hover:bg-white hover:text-[#0F4ABE]'
+                                : 'bg-white/75 text-[#000000] hover:bg-white hover:text-[#02499C]'
                             }`}
                           >
                             Tahun {yr}
@@ -446,18 +473,18 @@ export default function VisitReportsView({
           <button
             type="button"
             onClick={handleExportActiveSheetCsv}
-            className="neu-pill-3d inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-[#0A1638] hover:text-[#0F4ABE] cursor-pointer"
+            className="neu-pill-3d inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-[#000000] hover:text-[#02499C] cursor-pointer"
           >
-            <Download className="h-3.5 w-3.5 text-[#0F4ABE]" aria-hidden="true" />
+            <Download className="h-3.5 w-3.5 text-[#02499C]" aria-hidden="true" />
             <span>Unduh CSV</span>
           </button>
 
           <button
             type="button"
             onClick={() => window.print()}
-            className="neu-pill-3d inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-[#0A1638] hover:text-[#0F4ABE] cursor-pointer"
+            className="neu-pill-3d inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-[#000000] hover:text-[#02499C] cursor-pointer"
           >
-            <Printer className="h-3.5 w-3.5 text-[#0F4ABE]" aria-hidden="true" />
+            <Printer className="h-3.5 w-3.5 text-[#02499C]" aria-hidden="true" />
             <span>Cetak</span>
           </button>
         </div>
@@ -484,8 +511,8 @@ export default function VisitReportsView({
                 }}
                 className={`inline-flex items-center rounded-t-lg px-4 text-xs font-bold cursor-pointer ${
                   isActive
-                    ? 'relative z-10 -mb-[2px] border-2 border-b-0 border-black bg-white pt-2 pb-2.5 text-[#0F4ABE]'
-                    : 'border border-b-0 border-black/30 bg-[#EEF2F6] py-1.5 text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F4ABE]'
+                    ? 'relative z-10 -mb-[2px] border-2 border-b-0 border-black bg-white pt-2 pb-2.5 text-[#02499C]'
+                    : 'border border-b-0 border-black/30 bg-[#EEF2F6] py-1.5 text-[#475569] hover:bg-[#E2E8F0] hover:text-[#02499C]'
                 }`}
               >
                 <span>{sheetTab.label}</span>
@@ -499,7 +526,7 @@ export default function VisitReportsView({
             <div className="w-full bg-white text-black">
               {/* Top Title Banner with Royal Blue Highlight Line */}
               <div className="text-center pb-2">
-                <div className="border-b-2 border-[#0F4ABE] pb-1">
+                <div className="border-b-2 border-[#02499C] pb-1">
                   <h2 className="text-xs sm:text-[13px] font-bold tracking-wide text-black uppercase">
                     LAPORAN KUNJUNGAN RAWAT JALAN DAN RAWAT INAP BULAN{' '}
                     {data.kunjunganBulanLabel.toUpperCase()}
@@ -599,7 +626,7 @@ export default function VisitReportsView({
                             />
                           </td>
                         ))}
-                        <td className="border border-black bg-[#F4F8FF] px-0.5 py-1 text-center font-mono text-[10px] sm:text-[11px] font-bold text-[#0F4ABE] tabular-nums">
+                        <td className="border border-black bg-[#F4F8FF] px-0.5 py-1 text-center font-mono text-[10px] sm:text-[11px] font-bold text-[#02499C] tabular-nums">
                           {rowJumlah}
                         </td>
                         {DEMOGRAPHIC_KEYS.map((key) => (
@@ -624,7 +651,7 @@ export default function VisitReportsView({
                   {/* JUMLAH RAJAL Subtotal Row */}
                   <tr>
                     <td className={tdTotalCell} />
-                    <td className="border border-black bg-[#D6E4FF] px-1.5 sm:px-2 py-1.5 text-left text-[10px] sm:text-[11px] font-extrabold text-[#0A1638] uppercase">
+                    <td className="border border-black bg-[#E5EDF5] px-1.5 sm:px-2 py-1.5 text-left text-[10px] sm:text-[11px] font-extrabold text-[#000000] uppercase">
                       JUMLAH RAJAL
                     </td>
                     <td className={tdTotalCell}>{rajalTotals.ktpKk}</td>
@@ -637,7 +664,7 @@ export default function VisitReportsView({
                     <td className={tdTotalCell}>{rajalTotals.jaminanThl}</td>
                     <td className={tdTotalCell}>{rajalTotals.jasaRaharja}</td>
                     <td className={tdTotalCell}>{rajalTotals.mcuHaji}</td>
-                    <td className={`${tdTotalCell} text-[#0F4ABE]`}>
+                    <td className={`${tdTotalCell} text-[#02499C]`}>
                       {rajalTotals.jumlah}
                     </td>
                     <td className={tdTotalCell}>{rajalTotals.lakiLaki}</td>
@@ -672,7 +699,7 @@ export default function VisitReportsView({
                             />
                           </td>
                         ))}
-                        <td className="border border-black bg-[#F4F8FF] px-0.5 py-1 text-center font-mono text-[10px] sm:text-[11px] font-bold text-[#0F4ABE] tabular-nums">
+                        <td className="border border-black bg-[#F4F8FF] px-0.5 py-1 text-center font-mono text-[10px] sm:text-[11px] font-bold text-[#02499C] tabular-nums">
                           {rowJumlah}
                         </td>
                         {DEMOGRAPHIC_KEYS.map((key) => (
@@ -700,7 +727,7 @@ export default function VisitReportsView({
             <div className="w-full bg-white text-black">
               {/* Top Title Banner with Royal Blue Highlight Line */}
               <div className="text-center pb-2">
-                <div className="border-b-2 border-[#0F4ABE] pb-1">
+                <div className="border-b-2 border-[#02499C] pb-1">
                   <h2 className="text-xs sm:text-[13px] font-bold tracking-wide text-black uppercase">
                     LAPORAN PASIEN RAWAT JALAN KOTA DAN LUAR KOTA{' '}
                     {data.kotaLuarKotaYear}
@@ -768,7 +795,7 @@ export default function VisitReportsView({
                               const val = Math.max(0, Number(e.target.value) || 0);
                               onUpdateCityVisitRow(row.id, { dalamKotaL: val });
                             }}
-                            className="h-7 w-full bg-transparent px-2 text-center font-mono text-xs text-[#0A1638] tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            className="h-7 w-full bg-transparent px-2 text-center font-mono text-xs text-[#000000] tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                         </td>
                         <td className={tdNumCell}>
@@ -781,7 +808,7 @@ export default function VisitReportsView({
                               const val = Math.max(0, Number(e.target.value) || 0);
                               onUpdateCityVisitRow(row.id, { dalamKotaP: val });
                             }}
-                            className="h-7 w-full bg-transparent px-2 text-center font-mono text-xs text-[#0A1638] tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            className="h-7 w-full bg-transparent px-2 text-center font-mono text-xs text-[#000000] tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                         </td>
                         <td className={tdNumCell}>
@@ -794,7 +821,7 @@ export default function VisitReportsView({
                               const val = Math.max(0, Number(e.target.value) || 0);
                               onUpdateCityVisitRow(row.id, { luarKotaL: val });
                             }}
-                            className="h-7 w-full bg-transparent px-2 text-center font-mono text-xs text-[#0A1638] tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            className="h-7 w-full bg-transparent px-2 text-center font-mono text-xs text-[#000000] tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                         </td>
                         <td className={tdNumCell}>
@@ -807,10 +834,10 @@ export default function VisitReportsView({
                               const val = Math.max(0, Number(e.target.value) || 0);
                               onUpdateCityVisitRow(row.id, { luarKotaP: val });
                             }}
-                            className="h-7 w-full bg-transparent px-2 text-center font-mono text-xs text-[#0A1638] tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                            className="h-7 w-full bg-transparent px-2 text-center font-mono text-xs text-[#000000] tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                           />
                         </td>
-                        <td className="border border-black px-2 py-1 text-center font-mono text-xs font-bold text-[#0F4ABE] tabular-nums">
+                        <td className="border border-black px-2 py-1 text-center font-mono text-xs font-bold text-[#02499C] tabular-nums">
                           {rowTotal}
                         </td>
                       </tr>
@@ -820,7 +847,7 @@ export default function VisitReportsView({
                   {/* Bottom TOTAL Row */}
                   <tr>
                     <td className={tdTotalCell} />
-                    <td className="border border-black bg-[#D6E4FF] px-3 py-1.5 text-center text-xs font-extrabold text-[#0A1638] uppercase">
+                    <td className="border border-black bg-[#E5EDF5] px-3 py-1.5 text-center text-xs font-extrabold text-[#000000] uppercase">
                       TOTAL
                     </td>
                     <td className={`${tdTotalCell} text-xs`}>
@@ -835,7 +862,7 @@ export default function VisitReportsView({
                     <td className={`${tdTotalCell} text-xs`}>
                       {cityTotals.luarKotaP}
                     </td>
-                    <td className={`${tdTotalCell} text-xs text-[#0F4ABE]`}>
+                    <td className={`${tdTotalCell} text-xs text-[#02499C]`}>
                       {cityTotals.total}
                     </td>
                   </tr>

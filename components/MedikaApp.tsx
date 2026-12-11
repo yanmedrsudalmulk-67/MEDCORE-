@@ -3,31 +3,47 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { CheckCircle2 } from 'lucide-react';
-import { getCensusSheetLabel } from '@/lib/rm-types';
+import {
+  getCensusSheetLabel,
+  getRecordDoctorName,
+  getRecordServiceLabel,
+  getRecordServiceType,
+  getRecordUnitName,
+  mapPaymentLabelToSimrsKdPj,
+  normalizeCensusPaymentLabel,
+} from '@/lib/rm-types';
 import type {
   ActiveTab,
   AvatarKey,
+  CensusReportPeriodSelection,
   CityVisitMonthRow,
   DailyCensusEntry,
   DailyCensusSheet,
   DoctorMaster,
+  KlpcmSubTab,
+  LaporanSubTab,
   MedicalRecordFile,
   MedikaStoreState,
+  OptimusRekamMedisBundle,
   OutpatientExpeditionRow,
+  RmeAuditRecapPayload,
   SensusSubTab,
+  SimrsPendingMutation,
+  SimrsSyncStatus,
   VisitReportCountsRow,
   WardMaster,
 } from '@/lib/rm-types';
-import { INITIAL_MEDIKA_STATE } from '@/lib/rm-seed';
+import { createCleanInitialState, INITIAL_MEDIKA_STATE } from '@/lib/rm-seed';
 import {
   aggregateWardQuality,
   buildCsvContent,
   calculateCensusRowMetrics,
   calculateCensusSheetSummary,
   calculateChecklistSummary,
-  calculateHospitalIndicators,
   calculateReturnDays,
-  deriveRecordStatus,
+  getLocalCurrentMonthYear,
+  getLocalTodayIso,
+  getMissingChecklistItems,
   isReturnOnTime,
   syncSheetToDailyCensusEntry,
 } from '@/lib/rm-calculations';
@@ -39,10 +55,13 @@ import CensusView from './CensusView';
 import CensusReportView from './CensusReportView';
 import OutpatientExpeditionView from './OutpatientExpeditionView';
 import VisitReportsView from './VisitReportsView';
+import TopDiseasesView from './TopDiseasesView';
+import OptimusQualityView from './OptimusQualityView';
 import ReportsView from './ReportsView';
-import RecordFormModal from './RecordFormModal';
+import FloatingSaveButton from './FloatingSaveButton';
 
-const STORAGE_KEY = 'medika_rm_hospital_store_v7';
+const STORAGE_KEY = 'medika_rm_hospital_store_v8';
+const LEGACY_STORAGE_KEYS = ['medika_rm_store_v1', 'medika_rm_hospital_store_v7'];
 
 // Module-level external store backed by local file API + localStorage cache (React 19 useSyncExternalStore compliant)
 let clientCache: MedikaStoreState | null = null;
@@ -51,7 +70,9 @@ const storeListeners = new Set<() => void>();
 function normalizeStoredJson(saved: string): Partial<MedikaStoreState> {
   const normalizedJson = saved
     .replace(/Siti Nuraini/g, 'Siti Hindun')
-    .replace(/Siti Hindun, A\.Md\.PK/g, 'Siti Hindun, A.Md.Kes');
+    .replace(/Siti Hindun, A\.Md\.PK/g, 'Siti Hindun, S.Tr')
+    .replace(/Siti Hindun, A\.Md\.Kes/g, 'Siti Hindun, S.Tr')
+    .replace(/"Koordinator RM"/g, '"Ka. Unit RM"');
   return JSON.parse(normalizedJson) as Partial<MedikaStoreState>;
 }
 
@@ -90,11 +111,30 @@ function normalizeDoctorAvatars(state: MedikaStoreState): MedikaStoreState {
       nextWards.splice(idx + 1, 0, {
         id: 'ranap-usman-isolasi',
         nama: 'Ranap Usman Isolasi',
-        kelas: 'Non Kelas · Isolasi',
-        jumlahTT: 8,
+        kelas: 'Isolasi · Non Kelas',
+        jumlahTT: 6,
       });
       nextState = { ...nextState, wards: nextWards };
     }
+  }
+  if (Array.isArray(nextState.staff)) {
+    const filteredStaff = nextState.staff
+      .filter((s) => s.id !== 'staff-dedi' && s.id !== 'staff-rina')
+      .map((s) =>
+        s.id === 'staff-siti'
+          ? { ...s, nama: 'Siti Hindun, S.Tr', role: 'Ka. Unit RM' as const }
+          : s
+      );
+    nextState = {
+      ...nextState,
+      staff:
+        filteredStaff.length > 0 ? filteredStaff : INITIAL_MEDIKA_STATE.staff,
+      activeStaffId:
+        nextState.activeStaffId === 'staff-dedi' ||
+        nextState.activeStaffId === 'staff-rina'
+          ? 'staff-siti'
+          : nextState.activeStaffId,
+    };
   }
   if (
     !nextState.visitReports ||
@@ -195,34 +235,96 @@ export default function MedikaApp() {
     getServerStore
   );
   const [activeTab, setActiveTab] = useState<ActiveTab>('ringkasan');
+  const [klpcmSubTab, setKlpcmSubTab] = useState<KlpcmSubTab>('monitoring');
   const [sensusSubTab, setSensusSubTab] = useState<SensusSubTab>('harian');
-  const [isNewRecordOpen, setIsNewRecordOpen] = useState(false);
+  const [laporanSubTab, setLaporanSubTab] = useState<LaporanSubTab>('kunjungan');
+  const [rmeRecap, setRmeRecap] = useState<RmeAuditRecapPayload | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [simrsStatus, setSimrsStatus] = useState<SimrsSyncStatus>({
+    mode: 'rs_lan',
+    connected: false,
+    authenticated: false,
+    sourceLabel: 'SIMRS RSUD Al-Mulk',
+    pendingOutboxCount: 0,
+  });
+  const [isSimrsSyncing, setIsSimrsSyncing] = useState(false);
+  const [showSimrsConnectedBanner, setShowSimrsConnectedBanner] = useState(false);
+  const [storeFilePath, setStoreFilePath] = useState('');
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const [isSavingData, setIsSavingData] = useState(false);
 
   const userMutatedBeforeHydrateRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
+  const simrsBannerTimerRef = useRef<number | null>(null);
   const pendingStateRef = useRef<MedikaStoreState | null>(null);
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const writebackQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const isSavingDataRef = useRef(false);
+  const activeTabRef = useRef<ActiveTab>(activeTab);
+  const activeCensusDateRef = useRef<string>(getLocalTodayIso());
+  const activeExpeditionDateRef = useRef<string>(getLocalTodayIso());
+  const activeReportPeriodRef = useRef<CensusReportPeriodSelection | undefined>(undefined);
+  const activeKlpcmPeriodRef = useRef<
+    { startDate: string; endDate: string } | undefined
+  >(undefined);
+  const activeVisitPeriodRef = useRef<{
+    visitMonth: number;
+    visitYear: number;
+    cityYear: number;
+  }>({
+    visitMonth: getLocalCurrentMonthYear().month,
+    visitYear: getLocalCurrentMonthYear().year,
+    cityYear: getLocalCurrentMonthYear().year,
+  });
+  const simrsStatusRef = useRef<SimrsSyncStatus>(simrsStatus);
+  const isSimrsSyncingRef = useRef(false);
+  const queuedSyncOptsRef = useRef<{
+    scope?: 'full' | 'visit';
+    date?: string;
+    reportPeriod?: CensusReportPeriodSelection;
+    klpcmStartDate?: string;
+    klpcmEndDate?: string;
+    visitMonth?: number;
+    visitYear?: number;
+    cityYear?: number;
+    silent?: boolean;
+  } | null>(null);
 
-  const persistStoreToFile = useCallback((stateToSave: MedikaStoreState) => {
-    pendingStateRef.current = null;
+  useEffect(() => {
+    activeTabRef.current = activeTab;
+  }, [activeTab]);
 
-    const nextTask = saveQueueRef.current
-      .catch(() => {})
-      .then(async () => {
-        const response = await fetch('/api/store', {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(stateToSave),
+  useEffect(() => {
+    simrsStatusRef.current = simrsStatus;
+  }, [simrsStatus]);
+
+  const persistStoreToFile = useCallback(
+    (stateToSave: MedikaStoreState): Promise<boolean> => {
+      pendingStateRef.current = null;
+
+      let ok = true;
+      const nextTask = saveQueueRef.current
+        .catch(() => {})
+        .then(async () => {
+          try {
+            const response = await fetch('/api/store', {
+              method: 'PUT',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(stateToSave),
+            });
+            if (!response.ok) {
+              ok = false;
+            }
+          } catch {
+            ok = false;
+          }
         });
-        if (!response.ok) {
-          throw new Error(`HTTP ${response.status}`);
-        }
-      })
-      .catch(() => {});
 
-    saveQueueRef.current = nextTask;
-  }, []);
+      saveQueueRef.current = nextTask;
+      return nextTask.then(() => ok);
+    },
+    []
+  );
 
   const setStore = useCallback(
     (
@@ -232,6 +334,7 @@ export default function MedikaApp() {
       options?: { immediate?: boolean }
     ) => {
       userMutatedBeforeHydrateRef.current = true;
+      setHasUnsavedChanges(true);
       const next = updateExternalStore(updater);
       pendingStateRef.current = next;
 
@@ -241,12 +344,12 @@ export default function MedikaApp() {
       }
 
       if (options?.immediate) {
-        persistStoreToFile(next);
+        void persistStoreToFile(next);
       } else {
         debounceTimerRef.current = window.setTimeout(() => {
           debounceTimerRef.current = null;
           if (pendingStateRef.current) {
-            persistStoreToFile(pendingStateRef.current);
+            void persistStoreToFile(pendingStateRef.current);
           }
         }, 250);
       }
@@ -260,6 +363,11 @@ export default function MedikaApp() {
 
     async function loadFromLocalFile() {
       try {
+        if (typeof window !== 'undefined') {
+          for (const legacyKey of LEGACY_STORAGE_KEYS) {
+            window.localStorage.removeItem(legacyKey);
+          }
+        }
         const res = await fetch('/api/store', { cache: 'no-store' });
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = (await res.json()) as {
@@ -269,19 +377,22 @@ export default function MedikaApp() {
           state?: MedikaStoreState;
         };
         if (cancelled) return;
+        if (data.filePath) {
+          setStoreFilePath(data.filePath);
+        }
         if (userMutatedBeforeHydrateRef.current) {
           return;
         }
         if (data.fileExists && data.state) {
           replaceExternalStore(normalizeDoctorAvatars(data.state));
         } else {
-          // Seed or migrate existing localStorage data into `<app>/data/medika-store.json`
-          const initialPayload = readLocalStorageBackup() ?? INITIAL_MEDIKA_STATE;
+          // Initialize clean real-time store into `<app>/data/medika-store.json` without dummy data
+          const initialPayload = createCleanInitialState();
           replaceExternalStore(initialPayload);
           persistStoreToFile(initialPayload);
         }
       } catch {
-        // Fallback to localStorage/seed if local file store is temporarily unreachable
+        // Fallback to localStorage/clean store if local file store is temporarily unreachable
       }
     }
 
@@ -338,15 +449,406 @@ export default function MedikaApp() {
     return () => window.clearTimeout(timer);
   }, [toastMessage]);
 
+  function isUserEditingField(): boolean {
+    if (pendingStateRef.current !== null) return true;
+    if (typeof document === 'undefined') return false;
+    const tag = document.activeElement?.tagName;
+    return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+  }
+
+  const triggerSimrsSync = useCallback(
+    async (opts?: {
+      scope?: 'full' | 'visit';
+      date?: string;
+      reportPeriod?: CensusReportPeriodSelection;
+      klpcmStartDate?: string;
+      klpcmEndDate?: string;
+      visitMonth?: number;
+      visitYear?: number;
+      cityYear?: number;
+      silent?: boolean;
+    }) => {
+      if (isSimrsSyncingRef.current) {
+        const prevQueued = queuedSyncOptsRef.current;
+        const mergedScope =
+          prevQueued?.scope === 'full' || opts?.scope === 'full' || !opts?.scope
+            ? 'full'
+            : 'visit';
+        queuedSyncOptsRef.current = {
+          ...(prevQueued ?? {}),
+          ...(opts ?? {}),
+          scope: mergedScope,
+          silent:
+            prevQueued?.silent === false || opts?.silent === false
+              ? false
+              : true,
+        };
+        return;
+      }
+      isSimrsSyncingRef.current = true;
+      setIsSimrsSyncing(true);
+
+      let currentOpts = opts;
+
+      try {
+        while (true) {
+          const syncDate =
+            currentOpts?.date ??
+            (activeTabRef.current === 'ekspedisi'
+              ? activeExpeditionDateRef.current
+              : activeCensusDateRef.current);
+
+          try {
+            const res = await fetch('/api/simrs/sync', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                scope: currentOpts?.scope ?? 'full',
+                date: syncDate,
+                reportPeriod:
+                  currentOpts?.reportPeriod ?? activeReportPeriodRef.current,
+                klpcmStartDate:
+                  currentOpts?.klpcmStartDate ??
+                  activeKlpcmPeriodRef.current?.startDate,
+                klpcmEndDate:
+                  currentOpts?.klpcmEndDate ??
+                  activeKlpcmPeriodRef.current?.endDate,
+                visitMonth:
+                  currentOpts?.visitMonth ??
+                  activeVisitPeriodRef.current.visitMonth,
+                visitYear:
+                  currentOpts?.visitYear ??
+                  activeVisitPeriodRef.current.visitYear,
+                cityYear:
+                  currentOpts?.cityYear ?? activeVisitPeriodRef.current.cityYear,
+              }),
+            });
+            const data = (await res.json()) as {
+              ok?: boolean;
+              offline?: boolean;
+              flushedOutboxCount?: number;
+              status?: SimrsSyncStatus;
+              state?: MedikaStoreState;
+              error?: string;
+            };
+
+            if (data.status) {
+              setSimrsStatus(data.status);
+              simrsStatusRef.current = data.status;
+            }
+            if (data.ok && !data.offline && data.state) {
+              replaceExternalStore(normalizeDoctorAvatars(data.state));
+              if (!currentOpts?.silent) {
+                const flushed = data.flushedOutboxCount ?? 0;
+                setToastMessage(
+                  flushed > 0
+                    ? `Terhubung ke SIMRS: ${flushed} perubahan antre terkirim & data terbaru dimuat.`
+                    : 'Data berhasil disinkronkan dengan SIMRS Khanza.'
+                );
+              }
+            } else if (!currentOpts?.silent && data.offline) {
+              setToastMessage(
+                'Sedang di luar jaringan RS — menampilkan cache data terakhir.'
+              );
+            } else if (!currentOpts?.silent && data.error) {
+              setToastMessage(data.error);
+            }
+          } catch {
+            if (!currentOpts?.silent) {
+              setToastMessage(
+                'Gagal terhubung ke layanan sinkronisasi SIMRS lokal.'
+              );
+            }
+          }
+
+          const queued = queuedSyncOptsRef.current;
+          if (!queued) break;
+          queuedSyncOptsRef.current = null;
+          currentOpts = queued;
+        }
+      } finally {
+        isSimrsSyncingRef.current = false;
+        setIsSimrsSyncing(false);
+      }
+    },
+    []
+  );
+
+  const handleSimrsWriteback = useCallback(
+    async (
+      mutation: Omit<SimrsPendingMutation, 'id' | 'createdAt' | 'attempts'>
+    ) => {
+      const task = writebackQueueRef.current
+        .catch(() => {})
+        .then(async () => {
+          try {
+            const res = await fetch('/api/simrs/writeback', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(mutation),
+            });
+            const data = (await res.json()) as {
+              ok?: boolean;
+              queued?: boolean;
+              pendingOutboxCount?: number;
+            };
+            if (typeof data.pendingOutboxCount === 'number') {
+              setSimrsStatus((prev) => ({
+                ...prev,
+                pendingOutboxCount:
+                  data.pendingOutboxCount ?? prev.pendingOutboxCount,
+              }));
+            }
+            if (data.ok) {
+              setToastMessage(
+                data.queued
+                  ? `Disimpan di cache lokal · antre kirim saat konek LAN RS (${
+                      data.pendingOutboxCount ?? 1
+                    }).`
+                  : 'Perubahan tersimpan & disinkronkan ke SIMRS Khanza.'
+              );
+            }
+          } catch {
+            // Local JSON store save remains intact
+          }
+        });
+      writebackQueueRef.current = task;
+      await task;
+    },
+    []
+  );
+
+  const handleSaveDataNow = useCallback(async () => {
+    if (isSavingDataRef.current) return;
+    isSavingDataRef.current = true;
+    setIsSavingData(true);
+
+    try {
+      if (debounceTimerRef.current !== null) {
+        window.clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+
+      const snapshot = readClientStore();
+      pendingStateRef.current = null;
+
+      await writebackQueueRef.current.catch(() => {});
+      const savedLocal = await persistStoreToFile(snapshot);
+      if (!savedLocal) {
+        setToastMessage('Gagal menyimpan data ke folder lokal aplikasi.');
+        return;
+      }
+
+      const syncDate =
+        activeTabRef.current === 'ekspedisi'
+          ? activeExpeditionDateRef.current
+          : activeCensusDateRef.current;
+
+      try {
+        const res = await fetch('/api/simrs/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            date: syncDate,
+            reportPeriod: activeReportPeriodRef.current,
+            klpcmStartDate: activeKlpcmPeriodRef.current?.startDate,
+            klpcmEndDate: activeKlpcmPeriodRef.current?.endDate,
+            visitMonth: activeVisitPeriodRef.current.visitMonth,
+            visitYear: activeVisitPeriodRef.current.visitYear,
+            cityYear: activeVisitPeriodRef.current.cityYear,
+          }),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          offline?: boolean;
+          status?: SimrsSyncStatus;
+          state?: MedikaStoreState;
+        };
+
+        if (data.status) {
+          setSimrsStatus(data.status);
+          simrsStatusRef.current = data.status;
+        }
+        setHasUnsavedChanges(false);
+
+        if (data.ok && !data.offline && data.state) {
+          replaceExternalStore(normalizeDoctorAvatars(data.state));
+          setToastMessage(
+            'Data tersimpan permanen & tersinkronisasi dengan SIMRS Khanza.'
+          );
+        } else {
+          setToastMessage(
+            'Data tersimpan permanen di folder aplikasi (akan sinkron otomatis saat terhubung LAN RS).'
+          );
+        }
+      } catch {
+        setHasUnsavedChanges(false);
+        setToastMessage(
+          'Data tersimpan permanen di folder aplikasi (akan sinkron otomatis saat terhubung LAN RS).'
+        );
+      }
+    } finally {
+      isSavingDataRef.current = false;
+      setIsSavingData(false);
+    }
+  }, [persistStoreToFile]);
+
+  const triggerSimrsConnectedBanner = useCallback(() => {
+    setShowSimrsConnectedBanner(true);
+    if (simrsBannerTimerRef.current !== null) {
+      window.clearTimeout(simrsBannerTimerRef.current);
+    }
+    simrsBannerTimerRef.current = window.setTimeout(() => {
+      simrsBannerTimerRef.current = null;
+      setShowSimrsConnectedBanner(false);
+    }, 3000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (simrsBannerTimerRef.current !== null) {
+        window.clearTimeout(simrsBannerTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Auto-check SIMRS LAN connectivity & auto-sync on startup, network reconnect, and periodic polling
+  useEffect(() => {
+    let cancelled = false;
+    let pollTick = 0;
+
+    async function checkAndAutoSync(allowPeriodicRefresh: boolean) {
+      try {
+        const res = await fetch('/api/simrs/status', { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          status?: SimrsSyncStatus;
+        };
+        if (cancelled || !data.status) return;
+
+        const wasConnected = simrsStatusRef.current.connected;
+        setSimrsStatus(data.status);
+        simrsStatusRef.current = data.status;
+
+        const transitionedOnline = !wasConnected && data.status.connected;
+        if (transitionedOnline) {
+          triggerSimrsConnectedBanner();
+        }
+        if (
+          data.status.connected &&
+          data.status.authenticated &&
+          (transitionedOnline || (allowPeriodicRefresh && !isUserEditingField()))
+        ) {
+          await triggerSimrsSync({ silent: true });
+        }
+      } catch {
+        // Keep current cache silently when offline
+      }
+    }
+
+    checkAndAutoSync(true);
+
+    const intervalId = window.setInterval(() => {
+      pollTick += 1;
+      checkAndAutoSync(pollTick % 2 === 0);
+    }, 30_000);
+
+    const handleOnlineOrVisible = () => {
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState === 'hidden'
+      ) {
+        return;
+      }
+      checkAndAutoSync(true);
+    };
+
+    window.addEventListener('online', handleOnlineOrVisible);
+    document.addEventListener('visibilitychange', handleOnlineOrVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      window.removeEventListener('online', handleOnlineOrVisible);
+      document.removeEventListener('visibilitychange', handleOnlineOrVisible);
+    };
+  }, [triggerSimrsSync, triggerSimrsConnectedBanner]);
+
+  const handleCensusDateChange = useCallback(
+    (isoDate: string) => {
+      if (activeCensusDateRef.current === isoDate) return;
+      activeCensusDateRef.current = isoDate;
+      if (simrsStatusRef.current.connected && simrsStatusRef.current.authenticated) {
+        triggerSimrsSync({ date: isoDate, silent: true });
+      }
+    },
+    [triggerSimrsSync]
+  );
+
+  const handleExpeditionDateChange = useCallback(
+    (isoDate: string) => {
+      if (activeExpeditionDateRef.current === isoDate) return;
+      activeExpeditionDateRef.current = isoDate;
+      if (simrsStatusRef.current.connected && simrsStatusRef.current.authenticated) {
+        triggerSimrsSync({ date: isoDate, silent: true });
+      }
+    },
+    [triggerSimrsSync]
+  );
+
+  const handleReportPeriodChange = useCallback(
+    (period: CensusReportPeriodSelection) => {
+      activeReportPeriodRef.current = period;
+      if (period.type === 'bulanan') {
+        activeVisitPeriodRef.current = {
+          visitMonth: period.month,
+          visitYear: period.year,
+          cityYear: period.year,
+        };
+      }
+      if (simrsStatusRef.current.connected && simrsStatusRef.current.authenticated) {
+        triggerSimrsSync({
+          reportPeriod: period,
+          ...(period.type === 'bulanan'
+            ? {
+                visitMonth: period.month,
+                visitYear: period.year,
+                cityYear: period.year,
+              }
+            : {}),
+          silent: true,
+        });
+      }
+    },
+    [triggerSimrsSync]
+  );
+
+  const handleVisitPeriodChange = useCallback(
+    (params: { visitMonth: number; visitYear: number; cityYear: number }) => {
+      activeVisitPeriodRef.current = params;
+      if (simrsStatusRef.current.connected && simrsStatusRef.current.authenticated) {
+        triggerSimrsSync({ ...params, scope: 'visit', silent: true });
+      }
+    },
+    [triggerSimrsSync]
+  );
+
+  // Automatically refresh SIMRS visit counts whenever the user enters the Laporan tab
+  useEffect(() => {
+    if (
+      activeTab === 'laporan' &&
+      laporanSubTab === 'kunjungan' &&
+      simrsStatusRef.current.connected &&
+      simrsStatusRef.current.authenticated
+    ) {
+      triggerSimrsSync({ scope: 'visit', silent: true });
+    }
+  }, [activeTab, laporanSubTab, triggerSimrsSync]);
+
   const activeStaff = useMemo(
     () =>
       store.staff.find((s) => s.id === store.activeStaffId) ?? store.staff[0],
     [store.staff, store.activeStaffId]
-  );
-
-  const hospitalIndicators = useMemo(
-    () => calculateHospitalIndicators(store.census, store.wards),
-    [store.census, store.wards]
   );
 
   function showFeedback(msg: string) {
@@ -368,164 +870,6 @@ export default function MedikaApp() {
       },
       ...prev.activityLog,
     ].slice(0, 30);
-  }
-
-  function handleToggleChecklistItem(recordId: string, itemId: string) {
-    setStore(
-      (prev) => {
-        const nextRecords = prev.records.map((rec) => {
-          if (rec.id !== recordId) return rec;
-          const nextChecklist = rec.checklist.map((item) =>
-            item.id === itemId ? { ...item, completed: !item.completed } : item
-          );
-          const nextStatus = deriveRecordStatus(nextChecklist, rec.status);
-          return {
-            ...rec,
-            checklist: nextChecklist,
-            status: nextStatus,
-            petugasAssembling: activeStaff.nama,
-            updatedAt: new Date().toISOString(),
-          };
-        });
-        const updated = nextRecords.find((r) => r.id === recordId);
-        return {
-          ...prev,
-          records: nextRecords,
-          activityLog: appendActivity(
-            prev,
-            'Memperbarui ceklis kelengkapan formulir',
-            updated ? updated.noRM : recordId
-          ),
-        };
-      },
-      { immediate: true }
-    );
-  }
-
-  function handleMarkAllComplete(recordId: string) {
-    const targetRec = store.records.find((r) => r.id === recordId);
-    setStore(
-      (prev) => ({
-        ...prev,
-        records: prev.records.map((rec) => {
-          if (rec.id !== recordId) return rec;
-          return {
-            ...rec,
-            checklist: rec.checklist.map((c) => ({ ...c, completed: true })),
-            status: 'lengkap',
-            petugasAssembling: activeStaff.nama,
-            updatedAt: new Date().toISOString(),
-          };
-        }),
-        activityLog: appendActivity(
-          prev,
-          'Menyelesaikan & memverifikasi berkas Lengkap',
-          targetRec ? `${targetRec.noRM} · ${targetRec.namaPasien}` : recordId
-        ),
-      }),
-      { immediate: true }
-    );
-    showFeedback(`Berkas ${targetRec?.noRM ?? ''} ditandai Lengkap.`);
-  }
-
-  function handleSendToDpjp(recordId: string) {
-    const targetRec = store.records.find((r) => r.id === recordId);
-    setStore(
-      (prev) => ({
-        ...prev,
-        records: prev.records.map((rec) => {
-          if (rec.id !== recordId) return rec;
-          return {
-            ...rec,
-            status: 'ke_dpjp',
-            petugasAssembling: activeStaff.nama,
-            updatedAt: new Date().toISOString(),
-          };
-        }),
-        activityLog: appendActivity(
-          prev,
-          'Mengembalikan berkas KLPCM ke DPJP',
-          targetRec ? `${targetRec.noRM} · ${targetRec.namaPasien}` : recordId
-        ),
-      }),
-      { immediate: true }
-    );
-    showFeedback(`Berkas ${targetRec?.noRM ?? ''} diteruskan ke DPJP.`);
-  }
-
-  function handleReopenRecord(recordId: string) {
-    const targetRec = store.records.find((r) => r.id === recordId);
-    setStore(
-      (prev) => ({
-        ...prev,
-        records: prev.records.map((rec) => {
-          if (rec.id !== recordId) return rec;
-          return {
-            ...rec,
-            status: 'belum_lengkap',
-            checklist: rec.checklist.map((c, idx) =>
-              idx === 2 ? { ...c, completed: false } : c
-            ),
-            updatedAt: new Date().toISOString(),
-          };
-        }),
-        activityLog: appendActivity(
-          prev,
-          'Membuka kembali berkas untuk revisi assembling',
-          targetRec ? targetRec.noRM : recordId
-        ),
-      }),
-      { immediate: true }
-    );
-    showFeedback(`Berkas ${targetRec?.noRM ?? ''} dibuka kembali untuk revisi.`);
-  }
-
-  function handleAddNote(recordId: string, noteText: string) {
-    const targetRec = store.records.find((r) => r.id === recordId);
-    setStore(
-      (prev) => ({
-        ...prev,
-        records: prev.records.map((rec) => {
-          if (rec.id !== recordId) return rec;
-          return {
-            ...rec,
-            catatanTambahan: [
-              {
-                id: `note-${Date.now()}`,
-                text: noteText,
-                author: activeStaff.nama,
-                createdAt: nowStamp(),
-              },
-              ...rec.catatanTambahan,
-            ],
-            updatedAt: new Date().toISOString(),
-          };
-        }),
-        activityLog: appendActivity(
-          prev,
-          'Menambahkan catatan KLPCM',
-          targetRec ? targetRec.noRM : recordId
-        ),
-      }),
-      { immediate: true }
-    );
-    showFeedback('Catatan KLPCM berhasil disimpan.');
-  }
-
-  function handleAddRecord(newRecord: MedicalRecordFile) {
-    setStore(
-      (prev) => ({
-        ...prev,
-        records: [newRecord, ...prev.records],
-        activityLog: appendActivity(
-          prev,
-          'Menginput berkas assembling baru',
-          `${newRecord.noRM} · ${newRecord.namaPasien}`
-        ),
-      }),
-      { immediate: true }
-    );
-    showFeedback(`Berkas ${newRecord.noRM} berhasil ditambahkan.`);
   }
 
   function handleSaveCensusSheet(
@@ -606,6 +950,9 @@ export default function MedikaApp() {
     patch: Partial<OutpatientExpeditionRow>,
     silent = true
   ) {
+    const existingRow = readClientStore().expeditionRows.find(
+      (r) => r.id === rowId
+    );
     setStore(
       (prev) => ({
         ...prev,
@@ -617,6 +964,40 @@ export default function MedikaApp() {
       }),
       { immediate: !silent }
     );
+
+    if (existingRow?.simrsNoRawat) {
+      if ('jaminan' in patch && patch.jaminan) {
+        const kdPj = mapPaymentLabelToSimrsKdPj(patch.jaminan);
+        if (kdPj) {
+          handleSimrsWriteback({
+            type: 'update_jaminan',
+            noRawat: existingRow.simrsNoRawat,
+            noRM: existingRow.noRM,
+            label: `Ubah jaminan Rajal ${
+              existingRow.namaPasien || existingRow.noRM
+            } -> ${patch.jaminan}`,
+            payload: { kdPj, paymentLabel: patch.jaminan },
+          });
+        }
+      }
+      if ('pengembalian' in patch || 'jamPenyediaanRM' in patch) {
+        handleSimrsWriteback({
+          type: 'update_mutasi_berkas',
+          noRawat: existingRow.simrsNoRawat,
+          noRM: existingRow.noRM,
+          label: `Update mutasi berkas ${
+            existingRow.namaPasien || existingRow.noRM
+          }`,
+          payload: {
+            pengembalian: patch.pengembalian ?? existingRow.pengembalian,
+            jamPenyediaanRM:
+              patch.jamPenyediaanRM ?? existingRow.jamPenyediaanRM,
+            tanggal: existingRow.tanggal,
+          },
+        });
+      }
+    }
+
     if (!silent) {
       showFeedback('Data Ekspedisi Rawat Jalan diperbarui.');
     }
@@ -751,18 +1132,18 @@ export default function MedikaApp() {
     showFeedback(`${target?.nama ?? 'Dokter'} telah dihapus.`);
   }
 
-  function exportAssemblingCsv() {
-    const wardMap = new Map(store.wards.map((w) => [w.id, w.nama]));
-    const docMap = new Map(store.doctors.map((d) => [d.id, d.nama]));
+  function exportAssemblingCsv(targetRecords: MedicalRecordFile[] = store.records) {
+    const wardMap = new Map(store.wards.map((w) => [w.id, w]));
+    const docMap = new Map(store.doctors.map((d) => [d.id, d]));
     const headers = [
+      'Tgl Kunjungan/Pulang',
+      'Layanan',
+      'Unit / Ruang / Poli',
       'No. RM',
       'Nama Pasien',
       'Usia',
       'JK',
-      'Ruang Perawatan',
-      'DPJP',
-      'Tgl Masuk',
-      'Tgl Pulang',
+      'Dokter / DPJP',
       'Tgl Kembali RM',
       'Lama Kembali (Hari)',
       'Ketepatan <= 2x24 Jam',
@@ -770,19 +1151,23 @@ export default function MedikaApp() {
       'Diagnosa Utama',
       'Kelengkapan (%)',
       'Status',
-      'Petugas Assembling',
+      'Elemen Belum Terisi',
+      'Petugas Audit RM',
     ];
-    const rows = store.records.map((r) => {
+    const rows = targetRecords.map((r) => {
       const s = calculateChecklistSummary(r.checklist);
+      const missing = getMissingChecklistItems(r)
+        .map((m) => m.label)
+        .join('; ');
       return [
+        r.tglPulang,
+        getRecordServiceLabel(getRecordServiceType(r)),
+        getRecordUnitName(r, wardMap),
         r.noRM,
         r.namaPasien,
         r.usia,
         r.jenisKelamin,
-        wardMap.get(r.ruangId) ?? r.ruangId,
-        docMap.get(r.dpjpId) ?? r.dpjpId,
-        r.tglMasuk,
-        r.tglPulang,
+        getRecordDoctorName(r, docMap),
         r.tglKembaliRM,
         calculateReturnDays(r.tglPulang, r.tglKembaliRM),
         isReturnOnTime(r.tglPulang, r.tglKembaliRM) ? 'Tepat Waktu' : 'Terlambat',
@@ -790,16 +1175,17 @@ export default function MedikaApp() {
         r.diagnosaNama,
         s.percentage,
         r.status,
+        missing || '-',
         r.petugasAssembling,
       ];
     });
     const csv = buildCsvContent(headers, rows);
     triggerDownload(
-      `rekap-assembling-klpcm-${new Date().toISOString().slice(0, 10)}.csv`,
+      `rekap-klpcm-${new Date().toISOString().slice(0, 10)}.csv`,
       csv,
       'text/csv;charset=utf-8'
     );
-    showFeedback('Rekap Assembling & KLPCM (.csv) berhasil diunduh.');
+    showFeedback('Laporan KLPCM (.csv) berhasil diunduh.');
   }
 
   function exportCensusCsv(targetSheet?: DailyCensusSheet) {
@@ -847,7 +1233,7 @@ export default function MedikaApp() {
           p.kelas,
           p.jenisKelamin,
           p.umur,
-          p.pembayaran,
+          p.pembayaran ? normalizeCensusPaymentLabel(p.pembayaran) || p.pembayaran : '-',
           p.los,
           p.diagnosaKeluar,
           p.caraPulang,
@@ -871,7 +1257,7 @@ export default function MedikaApp() {
           p.kelas,
           p.jenisKelamin,
           p.umur,
-          p.pembayaran,
+          p.pembayaran ? normalizeCensusPaymentLabel(p.pembayaran) || p.pembayaran : '-',
           '-',
           '-',
           '-',
@@ -883,7 +1269,7 @@ export default function MedikaApp() {
           p.kelas,
           p.jenisKelamin,
           p.umur,
-          p.pembayaran,
+          p.pembayaran ? normalizeCensusPaymentLabel(p.pembayaran) || p.pembayaran : '-',
           '-',
           p.diagnosaKeluar,
           '-',
@@ -895,7 +1281,7 @@ export default function MedikaApp() {
           p.kelas,
           p.jenisKelamin,
           p.umur,
-          p.pembayaran,
+          p.pembayaran ? normalizeCensusPaymentLabel(p.pembayaran) || p.pembayaran : '-',
           '-',
           p.diagnosaKeluar,
           '-',
@@ -1013,27 +1399,45 @@ export default function MedikaApp() {
     showFeedback('Data backup JSON berhasil dipulihkan ke file lokal.');
   }
 
-  function handleResetDemoData() {
-    setStore(INITIAL_MEDIKA_STATE, { immediate: true });
-    showFeedback('Data dikembalikan ke data awal RS di file lokal.');
+  function handleResetLocalData() {
+    setStore(createCleanInitialState(), { immediate: true });
+    showFeedback('Data transaksi lokal dikosongkan dan disimpan ke folder aplikasi.');
   }
 
   function handleUpdateKunjunganRow(
     rowId: string,
     patch: Partial<VisitReportCountsRow>
   ) {
-    setStore((prev) => ({
-      ...prev,
-      visitReports: {
-        ...prev.visitReports,
-        kunjunganRows: prev.visitReports.kunjunganRows.map((row) =>
-          row.id === rowId ? { ...row, ...patch } : row
-        ),
-      },
-    }));
+    setStore((prev) => {
+      const editKey = `${prev.visitReports.kunjunganBulanLabel.trim().toUpperCase()}::${rowId}`;
+      const existingKeys = prev.manualVisitReportRowKeys ?? [];
+      const nextManualKeys = existingKeys.includes(editKey)
+        ? existingKeys
+        : [...existingKeys, editKey];
+      return {
+        ...prev,
+        manualVisitReportRowKeys: nextManualKeys,
+        visitReports: {
+          ...prev.visitReports,
+          kunjunganRows: prev.visitReports.kunjunganRows.map((row) =>
+            row.id === rowId ? { ...row, ...patch } : row
+          ),
+        },
+      };
+    });
   }
 
   function handleUpdateKunjunganBulanLabel(nextLabel: string) {
+    if (simrsStatusRef.current.connected && simrsStatusRef.current.authenticated) {
+      updateExternalStore((prev) => ({
+        ...prev,
+        visitReports: {
+          ...prev.visitReports,
+          kunjunganBulanLabel: nextLabel,
+        },
+      }));
+      return;
+    }
     setStore(
       (prev) => ({
         ...prev,
@@ -1050,18 +1454,36 @@ export default function MedikaApp() {
     rowId: string,
     patch: Partial<CityVisitMonthRow>
   ) {
-    setStore((prev) => ({
-      ...prev,
-      visitReports: {
-        ...prev.visitReports,
-        kotaLuarKotaRows: prev.visitReports.kotaLuarKotaRows.map((row) =>
-          row.id === rowId ? { ...row, ...patch } : row
-        ),
-      },
-    }));
+    setStore((prev) => {
+      const editKey = `${prev.visitReports.kotaLuarKotaYear}::${rowId}`;
+      const existingKeys = prev.manualCityVisitKeys ?? [];
+      const nextManualCityKeys = existingKeys.includes(editKey)
+        ? existingKeys
+        : [...existingKeys, editKey];
+      return {
+        ...prev,
+        manualCityVisitKeys: nextManualCityKeys,
+        visitReports: {
+          ...prev.visitReports,
+          kotaLuarKotaRows: prev.visitReports.kotaLuarKotaRows.map((row) =>
+            row.id === rowId ? { ...row, ...patch } : row
+          ),
+        },
+      };
+    });
   }
 
   function handleUpdateCityVisitYear(nextYear: number) {
+    if (simrsStatusRef.current.connected && simrsStatusRef.current.authenticated) {
+      updateExternalStore((prev) => ({
+        ...prev,
+        visitReports: {
+          ...prev.visitReports,
+          kotaLuarKotaYear: nextYear,
+        },
+      }));
+      return;
+    }
     setStore(
       (prev) => ({
         ...prev,
@@ -1074,11 +1496,30 @@ export default function MedikaApp() {
     );
   }
 
+  function handleSaveOptimusBundle(
+    periodKey: string,
+    bundle: OptimusRekamMedisBundle,
+    immediate = false
+  ) {
+    setStore(
+      (prev) => ({
+        ...prev,
+        optimusBundles: {
+          ...(prev.optimusBundles ?? {}),
+          [periodKey]: bundle,
+        },
+      }),
+      { immediate }
+    );
+  }
+
   return (
-    <div className="min-h-screen overflow-x-clip px-2 pt-2 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:px-4 sm:pt-4 lg:px-5 lg:py-5">
+    <div className="min-h-screen overflow-x-clip px-2 pt-2 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:px-4 sm:pt-3 lg:px-5 lg:pt-3 lg:pb-5">
       <div
-        className={`neu-shell-3d mx-auto rounded-[24px] sm:rounded-[30px] lg:rounded-[32px] p-3.5 sm:p-6 lg:p-7 transition-[max-width] duration-200 ${
-          activeTab === 'sensus' || activeTab === 'laporan'
+        className={`neu-shell-3d mx-auto rounded-[24px] sm:rounded-[30px] lg:rounded-[32px] p-3.5 sm:p-5 lg:px-6 lg:py-5 transition-[max-width] duration-200 ${
+          activeTab === 'sensus' ||
+          activeTab === 'laporan' ||
+          activeTab === 'assembling'
             ? 'max-w-[1560px]'
             : 'max-w-[1380px]'
         }`}
@@ -1086,10 +1527,20 @@ export default function MedikaApp() {
         <TopNavHeader
           activeTab={activeTab}
           onSelectTab={setActiveTab}
+          klpcmSubTab={klpcmSubTab}
+          onSelectKlpcmSubTab={(sub) => {
+            setActiveTab('assembling');
+            setKlpcmSubTab(sub);
+          }}
           sensusSubTab={sensusSubTab}
           onSelectSensusSubTab={(sub) => {
             setActiveTab('sensus');
             setSensusSubTab(sub);
+          }}
+          laporanSubTab={laporanSubTab}
+          onSelectLaporanSubTab={(sub) => {
+            setActiveTab('laporan');
+            setLaporanSubTab(sub);
           }}
           staff={store.staff}
           activeStaff={activeStaff}
@@ -1102,10 +1553,18 @@ export default function MedikaApp() {
           }}
         />
 
-        <main className="mt-4 sm:mt-6">
+        <main className="mt-3 sm:mt-3.5">
           <AnimatePresence mode="wait">
             <motion.div
-              key={activeTab === 'sensus' ? `sensus-${sensusSubTab}` : activeTab}
+              key={
+                activeTab === 'assembling'
+                  ? `assembling-${klpcmSubTab}`
+                  : activeTab === 'sensus'
+                  ? `sensus-${sensusSubTab}`
+                  : activeTab === 'laporan'
+                  ? `laporan-${laporanSubTab}`
+                  : activeTab
+              }
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
@@ -1115,25 +1574,42 @@ export default function MedikaApp() {
                 <OverviewView
                   records={store.records}
                   census={store.census}
+                  censusSheets={store.censusSheets}
+                  expeditionRows={store.expeditionRows}
+                  visitReports={store.visitReports}
                   wards={store.wards}
-                  activityLog={store.activityLog}
-                  onNavigateTab={setActiveTab}
+                  simrsStatus={simrsStatus}
+                  rmeRecap={rmeRecap}
+                  onRmeRecapLoaded={setRmeRecap}
+                  onNavigateTab={(tab) => {
+                    setActiveTab(tab);
+                    if (tab === 'assembling') {
+                      setKlpcmSubTab('monitoring');
+                    }
+                  }}
+                  onNavigateSensusSubTab={(sub) => {
+                    setActiveTab('sensus');
+                    setSensusSubTab(sub);
+                  }}
+                  onTrendPeriodChange={handleReportPeriodChange}
                 />
               )}
 
-              {activeTab === 'assembling' && (
+              {activeTab === 'assembling' && klpcmSubTab === 'monitoring' && (
                 <AssemblingView
+                  initialRecap={rmeRecap}
+                  onRecapLoaded={setRmeRecap}
+                />
+              )}
+
+              {activeTab === 'assembling' && klpcmSubTab === 'optimus' && (
+                <OptimusQualityView
                   records={store.records}
                   wards={store.wards}
                   doctors={store.doctors}
-                  indicators={hospitalIndicators}
-                  onOpenNewModal={() => setIsNewRecordOpen(true)}
-                  onToggleChecklistItem={handleToggleChecklistItem}
-                  onMarkAllComplete={handleMarkAllComplete}
-                  onSendToDpjp={handleSendToDpjp}
-                  onReopenRecord={handleReopenRecord}
-                  onAddNote={handleAddNote}
-                  onNavigateTab={setActiveTab}
+                  optimusBundles={store.optimusBundles ?? {}}
+                  onSaveBundle={handleSaveOptimusBundle}
+                  onNotify={showFeedback}
                 />
               )}
 
@@ -1143,6 +1619,8 @@ export default function MedikaApp() {
                   wards={store.wards}
                   activeStaffName={activeStaff.nama}
                   onSaveSheet={handleSaveCensusSheet}
+                  onDateChange={handleCensusDateChange}
+                  onSimrsWriteback={handleSimrsWriteback}
                 />
               )}
 
@@ -1151,6 +1629,7 @@ export default function MedikaApp() {
                   census={store.census}
                   censusSheets={store.censusSheets}
                   wards={store.wards}
+                  onPeriodChange={handleReportPeriodChange}
                 />
               )}
 
@@ -1161,16 +1640,29 @@ export default function MedikaApp() {
                   onAddRow={handleAddExpeditionRow}
                   onUpdateRow={handleUpdateExpeditionRow}
                   onDeleteRow={handleDeleteExpeditionRow}
+                  onDateChange={handleExpeditionDateChange}
                 />
               )}
 
-              {activeTab === 'laporan' && (
+              {activeTab === 'laporan' && laporanSubTab === 'kunjungan' && (
                 <VisitReportsView
                   data={store.visitReports}
                   onUpdateKunjunganRow={handleUpdateKunjunganRow}
                   onUpdateKunjunganBulanLabel={handleUpdateKunjunganBulanLabel}
                   onUpdateCityVisitRow={handleUpdateCityVisitRow}
                   onUpdateCityVisitYear={handleUpdateCityVisitYear}
+                  onExportCsv={(filename, content, feedback) => {
+                    triggerDownload(filename, content, 'text/csv;charset=utf-8');
+                    showFeedback(feedback);
+                  }}
+                  onVisitPeriodChange={handleVisitPeriodChange}
+                />
+              )}
+
+              {activeTab === 'laporan' && laporanSubTab === 'penyakit' && (
+                <TopDiseasesView
+                  records={store.records}
+                  censusSheets={store.censusSheets}
                   onExportCsv={(filename, content, feedback) => {
                     triggerDownload(filename, content, 'text/csv;charset=utf-8');
                     showFeedback(feedback);
@@ -1196,7 +1688,11 @@ export default function MedikaApp() {
                   onDeleteDoctor={handleDeleteDoctor}
                   onExportJsonBackup={handleExportJsonBackup}
                   onImportJsonBackup={handleImportJsonBackup}
-                  onResetDemoData={handleResetDemoData}
+                  onResetLocalData={handleResetLocalData}
+                  storeFilePath={storeFilePath}
+                  simrsStatus={simrsStatus}
+                  isSimrsSyncing={isSimrsSyncing}
+                  onSyncSimrsNow={() => triggerSimrsSync({ silent: false })}
                 />
               )}
             </motion.div>
@@ -1208,21 +1704,50 @@ export default function MedikaApp() {
       <MobileBottomNav
         activeTab={activeTab}
         onSelectTab={setActiveTab}
+        klpcmSubTab={klpcmSubTab}
+        onSelectKlpcmSubTab={(sub) => {
+          setActiveTab('assembling');
+          setKlpcmSubTab(sub);
+        }}
         sensusSubTab={sensusSubTab}
         onSelectSensusSubTab={(sub) => {
           setActiveTab('sensus');
           setSensusSubTab(sub);
         }}
+        laporanSubTab={laporanSubTab}
+        onSelectLaporanSubTab={(sub) => {
+          setActiveTab('laporan');
+          setLaporanSubTab(sub);
+        }}
       />
 
-      {/* Input Berkas RM Modal */}
-      <RecordFormModal
-        isOpen={isNewRecordOpen}
-        onClose={() => setIsNewRecordOpen(false)}
-        wards={store.wards}
-        doctors={store.doctors}
-        activeStaffName={activeStaff.nama}
-        onSubmit={handleAddRecord}
+      {/* Temporary 3-second SIMRS Auto-Connect Banner (Top-Right) */}
+      {showSimrsConnectedBanner && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="simrs-connected-banner"
+          className="no-print fixed top-4 right-4 sm:top-5 sm:right-6 z-50 inline-flex items-center gap-2 rounded-full bg-[#02499C] px-4 py-2 text-xs font-bold text-white shadow-lg"
+        >
+          <span
+            className="h-2.5 w-2.5 rounded-full bg-[#FDB0DC] shrink-0"
+            aria-hidden="true"
+          />
+          <span>Terkoneksi SIMRS</span>
+        </div>
+      )}
+
+      {/* Floating Jelly "SIMPAN DATA" Button on Mutu OPTIMUS, Sensus, Ekspedisi & Laporan */}
+      <FloatingSaveButton
+        visible={
+          (activeTab === 'assembling' && klpcmSubTab === 'optimus') ||
+          activeTab === 'sensus' ||
+          activeTab === 'ekspedisi' ||
+          activeTab === 'laporan'
+        }
+        isSaving={isSavingData}
+        hasUnsavedChanges={hasUnsavedChanges}
+        onSave={handleSaveDataNow}
       />
 
       {/* Non-intrusive Action Feedback Toast */}
@@ -1230,7 +1755,14 @@ export default function MedikaApp() {
         <div
           role="status"
           aria-live="polite"
-          className="no-print btn-blue-3d fixed bottom-24 left-1/2 -translate-x-1/2 lg:bottom-5 lg:left-auto lg:right-5 lg:translate-x-0 z-50 flex max-w-[calc(100vw-2rem)] items-center gap-2.5 rounded-full px-4 py-2.5 text-xs font-semibold text-white"
+          className={`no-print btn-blue-3d fixed left-1/2 -translate-x-1/2 lg:left-auto lg:right-6 lg:translate-x-0 z-50 flex max-w-[calc(100vw-2rem)] items-center gap-2.5 rounded-full px-4 py-2.5 text-xs font-semibold text-white ${
+            activeTab === 'assembling' ||
+            activeTab === 'sensus' ||
+            activeTab === 'ekspedisi' ||
+            activeTab === 'laporan'
+              ? 'bottom-40 lg:bottom-20'
+              : 'bottom-24 lg:bottom-5'
+          }`}
         >
           <CheckCircle2 className="h-4 w-4 text-white shrink-0" aria-hidden="true" />
           <span className="truncate">{toastMessage}</span>

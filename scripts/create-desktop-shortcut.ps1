@@ -118,7 +118,7 @@ function Save-MedikaShortcut {
     $shortcut.WindowStyle = 1
     $shortcut.WorkingDirectory = $AppRoot
     $shortcut.IconLocation = "$IconPath, 0"
-    $shortcut.Description = "Buka Aplikasi Rekam Medis MEDCORE RM (http://localhost:3006)"
+    $shortcut.Description = "Buka Aplikasi Rekam Medis MEDCORE RM (http://localhost:4004)"
     $shortcut.Save()
 }
 

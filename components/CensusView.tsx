@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -10,6 +11,10 @@ import {
 } from 'lucide-react';
 import {
   CENSUS_WARD_GROUPS,
+  SIMRS_JAMINAN_OPTIONS,
+  getCensusPaymentRecapBucket,
+  mapPaymentLabelToSimrsKdPj,
+  normalizeCensusPaymentLabel,
   type CensusClass,
   type CensusDipindahkanPatientRow,
   type CensusDischargeWay,
@@ -19,14 +24,96 @@ import {
   type CensusPayment,
   type CensusSheetSectionKey,
   type DailyCensusSheet,
+  type SimrsPendingMutation,
   type WardMaster,
 } from '@/lib/rm-types';
 import {
   calculateCensusSheetSummary,
   formatIndonesianDate,
+  getLocalCurrentMonthYear,
+  getLocalTodayIso,
   MONTH_NAMES_ID,
   MONTH_SHORT_NAMES_ID,
 } from '@/lib/rm-calculations';
+
+function formatPatientNameWithAge(
+  namaPasien: string,
+  umur: number | ''
+): string {
+  const cleanName = namaPasien.trim();
+  if (!cleanName) return umur !== '' ? `(${umur} th)` : '';
+  return umur !== '' ? `${cleanName} (${umur} th)` : cleanName;
+}
+
+function parsePatientNameAndAgeInput(raw: string): {
+  namaPasien: string;
+  umur: number | '';
+} {
+  const upper = raw.toUpperCase();
+  const closedMatch = upper.match(
+    /^(.*?)\s*\(\s*(\d{1,3})\s*(?:TH|TAHUN)?\s*\)\s*$/
+  );
+  if (closedMatch) {
+    return {
+      namaPasien: closedMatch[1].trim(),
+      umur: Number(closedMatch[2]),
+    };
+  }
+  const openMatch = upper.match(
+    /^(.*?)\s*\(\s*(\d{1,3})\s*(?:TH|TAHUN)?\s*$/
+  );
+  if (openMatch) {
+    return {
+      namaPasien: openMatch[1].trim(),
+      umur: Number(openMatch[2]),
+    };
+  }
+  return {
+    namaPasien: upper,
+    umur: '',
+  };
+}
+
+function CensusPatientNameInput({
+  namaPasien,
+  umur,
+  ariaLabel,
+  onCommit,
+}: {
+  namaPasien: string;
+  umur: number | '';
+  ariaLabel: string;
+  onCommit: (next: { namaPasien: string; umur: number | '' }) => void;
+}) {
+  const [isFocused, setIsFocused] = useState(false);
+  const [draft, setDraft] = useState('');
+
+  const displayValue = isFocused
+    ? draft
+    : formatPatientNameWithAge(namaPasien, umur);
+
+  return (
+    <input
+      type="text"
+      value={displayValue}
+      aria-label={ariaLabel}
+      onFocus={() => {
+        setDraft(formatPatientNameWithAge(namaPasien, umur));
+        setIsFocused(true);
+      }}
+      onChange={(e) => {
+        const nextRaw = e.target.value.toUpperCase();
+        setDraft(nextRaw);
+        onCommit(parsePatientNameAndAgeInput(nextRaw));
+      }}
+      onBlur={() => {
+        onCommit(parsePatientNameAndAgeInput(draft));
+        setIsFocused(false);
+      }}
+      className="h-full w-full bg-transparent px-1.5 pr-5 text-[10px] text-black focus:outline-none"
+    />
+  );
+}
 
 interface CensusViewProps {
   censusSheets: DailyCensusSheet[];
@@ -36,6 +123,10 @@ interface CensusViewProps {
     sheet: DailyCensusSheet,
     description: string,
     silent?: boolean
+  ) => void;
+  onDateChange?: (isoDate: string) => void;
+  onSimrsWriteback?: (
+    mutation: Omit<SimrsPendingMutation, 'id' | 'createdAt' | 'attempts'>
   ) => void;
 }
 
@@ -107,9 +198,12 @@ function createEmptySheet(
 
 export default function CensusView({
   censusSheets,
+  wards,
   onSaveSheet,
+  onDateChange,
+  onSimrsWriteback,
 }: CensusViewProps) {
-  const [selectedDate, setSelectedDate] = useState<string>('2026-12-02');
+  const [selectedDate, setSelectedDate] = useState<string>(() => getLocalTodayIso());
   const [datePickerOpen, setDatePickerOpen] = useState<boolean>(false);
   const datePickerRef = useRef<HTMLDivElement>(null);
   const [selectedGroupId, setSelectedGroupId] = useState<string>(
@@ -118,6 +212,25 @@ export default function CensusView({
   const [selectedSheetId, setSelectedSheetId] = useState<string>(
     CENSUS_WARD_GROUPS[0].sheets[0].id
   );
+  const [pendingDelete, setPendingDelete] = useState<{
+    section: CensusSheetSectionKey;
+    idx: number;
+    namaPasien: string;
+    noRM: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!pendingDelete) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setPendingDelete(null);
+    }
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [pendingDelete]);
+
+  useEffect(() => {
+    onDateChange?.(selectedDate);
+  }, [selectedDate, onDateChange]);
 
   useEffect(() => {
     function handleOutsideClick(e: MouseEvent) {
@@ -142,11 +255,13 @@ export default function CensusView({
   }, []);
 
   const parsedDate = useMemo(() => {
+    const current = getLocalCurrentMonthYear();
+    const todayDay = new Date().getDate();
     const [y, m, d] = selectedDate.split('-').map(Number);
     return {
-      year: Number.isFinite(y) ? y : 2026,
-      month: Number.isFinite(m) && m >= 1 && m <= 12 ? m : 12,
-      day: Number.isFinite(d) && d >= 1 && d <= 31 ? d : 2,
+      year: Number.isFinite(y) ? y : current.year,
+      month: Number.isFinite(m) && m >= 1 && m <= 12 ? m : current.month,
+      day: Number.isFinite(d) && d >= 1 && d <= 31 ? d : todayDay,
     };
   }, [selectedDate]);
 
@@ -204,12 +319,15 @@ export default function CensusView({
       (s) => s.tanggal === selectedDate && s.ruangId === activeSheetMeta.id
     );
     if (found) return found;
+    const configuredTT =
+      wards.find((w) => w.id === activeSheetMeta.id)?.jumlahTT ??
+      activeSheetMeta.defaultTT;
     return createEmptySheet(
       selectedDate,
       activeSheetMeta.id,
-      activeSheetMeta.defaultTT
+      configuredTT
     );
-  }, [censusSheets, selectedDate, activeSheetMeta]);
+  }, [censusSheets, selectedDate, activeSheetMeta, wards]);
 
   const summary = useMemo(
     () => calculateCensusSheetSummary(currentSheet),
@@ -340,10 +458,23 @@ export default function CensusView({
   }
 
   function handleDeleteRow(section: CensusSheetSectionKey, idx: number) {
+    const targetRow = currentSheet[section][idx];
+    setPendingDelete({
+      section,
+      idx,
+      namaPasien: targetRow?.namaPasien ?? '',
+      noRM: targetRow?.noRM ?? '',
+    });
+  }
+
+  function handleConfirmDeleteRow() {
+    if (!pendingDelete) return;
+    const { section, idx } = pendingDelete;
     const nextSheet: DailyCensusSheet = {
       ...currentSheet,
       [section]: currentSheet[section].filter((_, i) => i !== idx),
     };
+    setPendingDelete(null);
     onSaveSheet(
       nextSheet,
       `Menghapus baris pada ${SECTION_LABELS[section]}`,
@@ -418,30 +549,19 @@ export default function CensusView({
     onSaveSheet(nextSheet, 'Memperbarui angka rekapitulasi sensus harian', true);
   }
 
-  function handleUmurInput(
-    raw: string,
-    gender: 'L' | 'P'
-  ): { jenisKelamin: 'L' | 'P' | ''; umur: number | '' } {
-    const cleaned = raw.replace(/[^0-9]/g, '');
-    if (cleaned === '') {
-      return { jenisKelamin: '', umur: '' };
-    }
-    return { jenisKelamin: gender, umur: Number(cleaned) };
-  }
-
   // Exact original crisp Excel styling with Cobalt Royal Blue section title bars
   const thTitleClass =
-    'border border-black bg-[#0F4ABE] px-1 py-1 text-center font-bold text-white select-none';
+    'border border-black bg-[#02499C] px-1 py-1 text-center font-bold text-white select-none';
   const thClass =
     'border border-black bg-white px-0.5 py-0.5 text-center font-bold text-[9px] xl:text-[10px] leading-tight text-black select-none';
   const tdInputCell =
-    'border border-black p-0 text-[9.5px] xl:text-[10px] leading-tight text-black h-[20px] align-middle bg-white focus-within:bg-[#EEF2FF] transition-colors';
+    'border border-black p-0 text-[9.5px] xl:text-[10px] leading-tight text-black h-[20px] align-middle bg-white focus-within:bg-[#EEF2F7] transition-colors';
   const tdToggleCell =
     'border border-black p-0 text-center font-mono text-[9.5px] xl:text-[10px] leading-tight text-black h-[20px] align-middle tabular-nums cursor-pointer select-none hover:bg-[#F3F4F6] transition-colors';
   const tdTotalClass =
     'border border-black bg-white px-0.5 py-0.5 text-center font-bold font-mono text-[9.5px] xl:text-[10px] leading-tight text-black tabular-nums';
   const addRowBtnClass =
-    'no-print inline-flex h-[16px] w-[16px] shrink-0 items-center justify-center rounded border border-white/50 bg-white/15 text-white hover:bg-white hover:border-white hover:text-[#0F4ABE] transition-colors cursor-pointer';
+    'no-print inline-flex h-[16px] w-[16px] shrink-0 items-center justify-center rounded border border-white/50 bg-white/15 text-white hover:bg-white hover:border-white hover:text-[#02499C] transition-colors cursor-pointer';
 
   function renderKelasCells(
     currentKelas: CensusClass,
@@ -454,55 +574,141 @@ export default function CensusView({
         <td
           key={k}
           onClick={() => onSelect(active ? '' : k)}
-          title="Klik untuk pilih/batal kelas"
+          title={
+            active
+              ? 'Kelas terpilih (klik kolom kelas lain jika pasien titip kelas)'
+              : 'Klik untuk ubah kelas manual (misal: pasien titip kelas)'
+          }
           className={`${tdToggleCell} ${active ? 'font-bold' : ''}`}
         >
-          {active ? '1' : ''}
+          {active ? (
+            <Check
+              className="mx-auto h-3 w-3 stroke-[2.75] text-[#02499C]"
+              aria-label={`Kelas ${k}`}
+            />
+          ) : (
+            ''
+          )}
         </td>
       );
     });
   }
 
-  function renderUmurCells(
+  function renderGenderCells(
     jk: 'L' | 'P' | '',
-    umur: number | '',
-    onChangeUmur: (gender: 'L' | 'P', val: string) => void
+    onSelectGender: (nextGender: 'L' | 'P' | '') => void
   ) {
     return (['L', 'P'] as const).map((g) => {
-      const val = jk === g && umur !== '' ? String(umur) : '';
+      const active = jk === g;
       return (
-        <td key={g} className={tdInputCell}>
-          <input
-            type="text"
-            inputMode="numeric"
-            value={val}
-            aria-label={`Umur ${g}`}
-            onChange={(e) => onChangeUmur(g, e.target.value)}
-            className="h-full w-full bg-transparent px-0.5 text-center font-mono text-[10px] text-black focus:outline-none tabular-nums"
-          />
+        <td
+          key={g}
+          onClick={() => onSelectGender(active ? '' : g)}
+          title={
+            active
+              ? `Jenis kelamin ${g === 'L' ? 'Laki-laki' : 'Perempuan'} terpilih (klik untuk batal)`
+              : `Klik untuk pilih ${g === 'L' ? 'Laki-laki (L)' : 'Perempuan (P)'}`
+          }
+          className={`${tdToggleCell} ${active ? 'font-bold' : ''}`}
+        >
+          {active ? (
+            <Check
+              className="mx-auto h-3 w-3 stroke-[2.75] text-[#02499C]"
+              aria-label={`Jenis Kelamin ${g}`}
+            />
+          ) : (
+            ''
+          )}
         </td>
       );
     });
   }
 
-  function renderPembayaranCells(
+  function emitJaminanWriteback(
+    row: CensusMasukPatientRow | undefined,
+    nextPay: CensusPayment
+  ) {
+    if (!row?.simrsNoRawat || !onSimrsWriteback) return;
+    const kdPj = mapPaymentLabelToSimrsKdPj(nextPay);
+    if (!kdPj) return;
+    onSimrsWriteback({
+      type: 'update_jaminan',
+      noRawat: row.simrsNoRawat,
+      noRM: row.noRM,
+      label: `Ubah jaminan ${row.namaPasien || row.noRM} -> ${nextPay}`,
+      payload: {
+        kdPj,
+        paymentLabel: normalizeCensusPaymentLabel(nextPay) || nextPay,
+      },
+    });
+  }
+
+  function emitDiagnosaPulangWriteback(
+    row: CensusMasukPatientRow | undefined,
+    payload: { diagnosaKeluar?: string; caraPulang?: CensusDischargeWay }
+  ) {
+    if (!row?.simrsNoRawat || !onSimrsWriteback) return;
+    onSimrsWriteback({
+      type: 'update_diagnosa_pulang',
+      noRawat: row.simrsNoRawat,
+      noRM: row.noRM,
+      label: `Update diagnosa/pulang ${row.namaPasien || row.noRM}`,
+      payload: {
+        ...payload,
+        kdKamar: row.simrsKdKamar,
+        tglMasuk: row.simrsTglMasuk,
+        jamMasuk: row.simrsJamMasuk,
+      },
+    });
+  }
+
+  function formatPaymentTotalTooltip(totals: {
+    payB: number;
+    payK: number;
+    payTHL: number;
+    payT: number;
+  }): string {
+    return `BPJS/B: ${totals.payB} · KTP/K: ${totals.payK} · THL: ${totals.payTHL} · Tunai/T: ${totals.payT}`;
+  }
+
+  function renderPembayaranSelect(
     currentPay: CensusPayment,
+    ariaLabel: string,
     onSelect: (next: CensusPayment) => void
   ) {
-    const opts: CensusPayment[] = ['B', 'K', 'THL', 'T'];
-    return opts.map((p) => {
-      const active = currentPay === p;
-      return (
-        <td
-          key={p}
-          onClick={() => onSelect(active ? '' : p)}
-          title={`Klik untuk pilih pembayaran ${p}`}
-          className={`${tdToggleCell} ${active ? 'font-bold' : ''}`}
-        >
-          {active ? '1' : ''}
-        </td>
-      );
-    });
+    const normalized = normalizeCensusPaymentLabel(currentPay);
+    const hasBucket = getCensusPaymentRecapBucket(currentPay) !== '';
+    return (
+      <td className={tdInputCell}>
+        <div className="relative flex h-full w-full items-center justify-center px-1">
+          <span
+            className={`pointer-events-none block w-full truncate text-center text-[9.5px] xl:text-[10px] ${
+              hasBucket ? 'font-semibold text-black' : 'font-normal text-[#64748B]'
+            }`}
+          >
+            {normalized || '—'}
+          </span>
+          <select
+            aria-label={ariaLabel}
+            value={normalized}
+            onChange={(e) => onSelect(e.target.value as CensusPayment)}
+            title={
+              normalized
+                ? `${normalized} (otomatis terhitung di Rekapitulasi)`
+                : 'Pilih jaminan pembayaran'
+            }
+            className="select-no-arrow absolute inset-0 h-full w-full cursor-pointer opacity-0"
+          >
+            <option value="">—</option>
+            {SIMRS_JAMINAN_OPTIONS.map((opt) => (
+              <option key={opt.kdPj} value={opt.label}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      </td>
+    );
   }
 
   function renderCaraPulangCells(
@@ -530,8 +736,8 @@ export default function CensusView({
       {/* Page Header matching ReportsView style + Top-Right Date Picker */}
       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3.5 sm:gap-4">
         <div>
-          <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-[#0F4ABE] leading-tight text-balance">
-            SENSUS HARIAN RAWAT INAP
+          <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-black leading-tight text-balance">
+            SENSUS HARIAN <span className="text-[#02499C]">RAWAT INAP</span>
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-[#5C647D]">
             Input mutasi pasien 24 jam, pemantauan kapasitas tempat tidur (TT), dan rekapitulasi harian tiap ruang rawat inap.
@@ -563,7 +769,7 @@ export default function CensusView({
               className="neu-card absolute right-0 top-full z-50 mt-2.5 w-[min(20.5rem,calc(100vw-2rem))] rounded-[22px] p-3.5"
             >
               {/* Year Switcher */}
-              <div className="mb-3 flex items-center justify-between rounded-xl bg-white/80 px-2.5 py-1.5 border border-[#0F4ABE]/10">
+              <div className="mb-3 flex items-center justify-between rounded-xl bg-white/80 px-2.5 py-1.5 border border-[#02499C]/10">
                 <button
                   type="button"
                   onClick={() =>
@@ -574,11 +780,11 @@ export default function CensusView({
                     )
                   }
                   aria-label="Tahun sebelumnya"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#0A1638] hover:bg-[#0F4ABE]/10 hover:text-[#0F4ABE] transition-colors cursor-pointer"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#000000] hover:bg-[#02499C]/10 hover:text-[#02499C] transition-colors cursor-pointer"
                 >
                   <ChevronLeft className="h-4 w-4" />
                 </button>
-                <span className="font-heading text-xs font-bold text-[#0A1638] tabular-nums">
+                <span className="font-heading text-xs font-bold text-[#000000] tabular-nums">
                   Tahun {parsedDate.year}
                 </span>
                 <button
@@ -591,7 +797,7 @@ export default function CensusView({
                     )
                   }
                   aria-label="Tahun berikutnya"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#0A1638] hover:bg-[#0F4ABE]/10 hover:text-[#0F4ABE] transition-colors cursor-pointer"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#000000] hover:bg-[#02499C]/10 hover:text-[#02499C] transition-colors cursor-pointer"
                 >
                   <ChevronRight className="h-4 w-4" />
                 </button>
@@ -620,7 +826,7 @@ export default function CensusView({
                         className={`rounded-lg py-1.5 text-[11px] font-bold transition-all cursor-pointer ${
                           active
                             ? 'btn-blue-3d text-white'
-                            : 'bg-white/75 text-[#0A1638] hover:bg-white hover:text-[#0F4ABE]'
+                            : 'bg-white/75 text-[#000000] hover:bg-white hover:text-[#02499C]'
                         }`}
                       >
                         {mLabel}
@@ -656,14 +862,14 @@ export default function CensusView({
                         className={`relative flex h-8 flex-col items-center justify-center rounded-lg text-[11px] font-bold tabular-nums transition-all cursor-pointer ${
                           isSelectedDay
                             ? 'btn-blue-3d text-white'
-                            : 'bg-white/75 text-[#0A1638] hover:bg-white hover:text-[#0F4ABE]'
+                            : 'bg-white/75 text-[#000000] hover:bg-white hover:text-[#02499C]'
                         }`}
                       >
                         <span>{String(dayNum).padStart(2, '0')}</span>
                         {hasData && (
                           <span
                             className={`mt-0.5 h-1 w-1 rounded-full ${
-                              isSelectedDay ? 'bg-white' : 'bg-[#0F4ABE]'
+                              isSelectedDay ? 'bg-white' : 'bg-[#02499C]'
                             }`}
                           />
                         )}
@@ -683,8 +889,15 @@ export default function CensusView({
         aria-label="Pilih ruang rawat inap sensus harian"
         className="no-scrollbar no-print mb-2 flex items-center justify-start gap-2.5 overflow-x-auto lg:overflow-visible px-1 pt-1 pb-3"
       >
-        {CENSUS_WARD_GROUPS.map((group) => {
+        {CENSUS_WARD_GROUPS.map((group, gIdx) => {
           const isGroupActive = group.id === activeGroup.id;
+          const activeGroupStyles = [
+            'bg-[#02499C] text-white shadow-[0_10px_20px_-6px_rgba(2,73,156,0.45)]',
+            'bg-[#FDB0DC] text-black shadow-[0_10px_20px_-6px_rgba(253,176,220,0.55)] ring-1 ring-black/15',
+            'bg-[#7093BD] text-white shadow-[0_10px_20px_-6px_rgba(112,147,189,0.45)]',
+            'bg-[#02499C] text-white shadow-[0_10px_20px_-6px_rgba(2,73,156,0.45)]',
+            'btn-blue-3d text-white',
+          ][gIdx % 5];
           return (
             <button
               key={group.id}
@@ -694,8 +907,8 @@ export default function CensusView({
               onClick={() => handleSelectWardGroup(group.id)}
               className={`inline-flex items-center rounded-full px-4 py-2 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer transition-all ${
                 isGroupActive
-                  ? 'btn-blue-3d text-white'
-                  : 'neu-pill-3d text-[#0A1638] hover:text-[#0F4ABE]'
+                  ? activeGroupStyles
+                  : 'neu-pill-3d text-black hover:text-[#02499C]'
               }`}
             >
               <span>{group.nama}</span>
@@ -723,8 +936,8 @@ export default function CensusView({
                   onClick={() => setSelectedSheetId(sheetTab.id)}
                   className={`inline-flex items-center rounded-t-lg px-4 text-xs font-bold cursor-pointer ${
                     isActive
-                      ? 'relative z-10 -mb-[2px] border-2 border-b-0 border-black bg-white pt-2 pb-2.5 text-[#0F4ABE]'
-                      : 'border border-b-0 border-black/30 bg-[#EEF2F6] py-1.5 text-[#475569] hover:bg-[#E2E8F0] hover:text-[#0F4ABE]'
+                      ? 'relative z-10 -mb-[2px] border-2 border-b-0 border-black bg-white pt-2 pb-2.5 text-[#02499C]'
+                      : 'border border-b-0 border-black/30 bg-[#EEF2F6] py-1.5 text-[#475569] hover:bg-[#E2E8F0] hover:text-[#02499C]'
                   }`}
                 >
                   <span>{sheetTab.label}</span>
@@ -738,7 +951,7 @@ export default function CensusView({
           <div className="w-full min-w-[960px] mx-auto bg-white text-black">
             {/* Top Title Banner with Royal Blue Highlight Line */}
             <div className="text-center pb-1">
-              <div className="border-b-2 border-[#0F4ABE] pb-0.5">
+              <div className="border-b-2 border-[#02499C] pb-0.5">
                 <p className="text-[13px] font-bold tracking-wide text-black uppercase">
                   SENSUS HARIAN RAWAT INAP
                 </p>
@@ -769,19 +982,16 @@ export default function CensusView({
               <col className="w-[3.49%]" />
               <col className="w-[2.14%]" />
               <col className="w-[2.14%]" />
-              {/* Keluar (17 cols = 66.66%) */}
+              {/* Keluar (14 cols = 66.66%) */}
               <col className="w-[4.92%]" />
-              <col className="w-[13.65%]" />
+              <col className="w-[12.85%]" />
               <col className="w-[1.75%]" />
               <col className="w-[1.75%]" />
               <col className="w-[1.75%]" />
               <col className="w-[3.49%]" />
               <col className="w-[2.06%]" />
               <col className="w-[2.06%]" />
-              <col className="w-[1.75%]" />
-              <col className="w-[1.75%]" />
-              <col className="w-[2.38%]" />
-              <col className="w-[1.75%]" />
+              <col className="w-[8.43%]" />
               <col className="w-[5.08%]" />
               <col className="w-[10.62%]" />
               <col className="w-[4.28%]" />
@@ -806,7 +1016,7 @@ export default function CensusView({
                     </button>
                   </div>
                 </th>
-                <th colSpan={17} className={`${thTitleClass} text-[11px]`}>
+                <th colSpan={14} className={`${thTitleClass} text-[11px]`}>
                   <div className="flex items-center justify-between px-1">
                     <span className="mx-auto pl-4">
                       PASIEN KELUAR 24 JAM TERAKHIR
@@ -825,60 +1035,64 @@ export default function CensusView({
               </tr>
               <tr>
                 {/* Masuk Headers */}
-                <th rowSpan={3} className={thClass}>
+                <th rowSpan={2} className={thClass}>
                   NO. RM
                 </th>
-                <th rowSpan={3} className={thClass}>
+                <th rowSpan={2} className={thClass}>
                   NAMA PASIEN
                 </th>
-                <th colSpan={3} rowSpan={2} className={thClass}>
+                <th colSpan={3} className={thClass}>
                   KELAS
                 </th>
-                <th rowSpan={3} className={thClass}>
+                <th rowSpan={2} className={thClass}>
                   NON KELAS
                 </th>
                 <th colSpan={2} className={thClass}>
-                  STATUS
+                  <span className="block text-[8px] xl:text-[9px] leading-tight">
+                    JENIS
+                    <br />
+                    KELAMIN
+                  </span>
                 </th>
 
                 {/* Keluar Headers */}
-                <th rowSpan={3} className={thClass}>
+                <th rowSpan={2} className={thClass}>
                   NO. RM
                 </th>
-                <th rowSpan={3} className={thClass}>
+                <th rowSpan={2} className={thClass}>
                   NAMA PASIEN
                 </th>
-                <th colSpan={3} rowSpan={2} className={thClass}>
+                <th colSpan={3} className={thClass}>
                   KELAS
                 </th>
-                <th rowSpan={3} className={thClass}>
+                <th rowSpan={2} className={thClass}>
                   NON KELAS
                 </th>
-                <th colSpan={6} className={thClass}>
-                  STATUS
+                <th colSpan={2} className={thClass}>
+                  <span className="block text-[8px] xl:text-[9px] leading-tight">
+                    JENIS
+                    <br />
+                    KELAMIN
+                  </span>
                 </th>
-                <th rowSpan={3} className={thClass}>
+                <th rowSpan={2} className={thClass}>
+                  <span className="block leading-tight">
+                    JENIS
+                    <br />
+                    PEMBAYARAN
+                  </span>
+                </th>
+                <th rowSpan={2} className={thClass}>
                   LAMA DIRAWAT (LOS)
                 </th>
-                <th rowSpan={3} className={thClass}>
+                <th rowSpan={2} className={thClass}>
                   DIAGNOSA KELUAR
                 </th>
-                <th colSpan={3} rowSpan={2} className={thClass}>
+                <th colSpan={3} className={thClass}>
                   CARA PULANG
                 </th>
               </tr>
               <tr>
-                <th colSpan={2} className={thClass}>
-                  UMUR
-                </th>
-                <th colSpan={2} className={thClass}>
-                  UMUR
-                </th>
-                <th colSpan={4} className={thClass}>
-                  PEMBAYARAN
-                </th>
-              </tr>
-              <tr>
                 <th className={thClass}>1</th>
                 <th className={thClass}>2</th>
                 <th className={thClass}>3</th>
@@ -890,10 +1104,6 @@ export default function CensusView({
                 <th className={thClass}>3</th>
                 <th className={thClass}>L</th>
                 <th className={thClass}>P</th>
-                <th className={thClass}>B</th>
-                <th className={thClass}>K</th>
-                <th className={thClass}>THL</th>
-                <th className={thClass}>T</th>
                 <th className={thClass}>SEMBUH</th>
                 <th className={thClass}>APS</th>
                 <th className={thClass}>DIRUJUK</th>
@@ -921,17 +1131,16 @@ export default function CensusView({
                       />
                     </td>
                     <td className={`${tdInputCell} group relative`}>
-                      <input
-                        type="text"
-                        value={m?.namaPasien ?? ''}
-                        aria-label={`Nama Pasien Masuk baris ${idx + 1}`}
-                        onChange={(e) =>
+                      <CensusPatientNameInput
+                        namaPasien={m?.namaPasien ?? ''}
+                        umur={m?.umur ?? ''}
+                        ariaLabel={`Nama Pasien Masuk baris ${idx + 1}`}
+                        onCommit={(parsed) =>
                           updateBasicRow('masuk', idx, (prev) => ({
                             ...prev,
-                            namaPasien: e.target.value.toUpperCase(),
+                            ...parsed,
                           }))
                         }
-                        className="h-full w-full bg-transparent px-1.5 pr-5 text-[10px] text-black focus:outline-none"
                       />
                       {m && (
                         <button
@@ -939,7 +1148,7 @@ export default function CensusView({
                           onClick={() => handleDeleteRow('masuk', idx)}
                           title="Hapus baris pasien masuk"
                           aria-label={`Hapus baris pasien masuk ${idx + 1}`}
-                          className="no-print hidden group-hover:inline-flex absolute right-0.5 top-1/2 -translate-y-1/2 rounded bg-red-600 p-0.5 text-white"
+                          className="no-print hidden group-hover:inline-flex absolute right-0.5 top-1/2 -translate-y-1/2 rounded bg-red-600 p-0.5 text-white cursor-pointer"
                         >
                           <Trash2 className="h-2.5 w-2.5" />
                         </button>
@@ -949,16 +1158,14 @@ export default function CensusView({
                       updateBasicRow('masuk', idx, (prev) => ({
                         ...prev,
                         kelas: nextKelas,
+                        manualClassOverride: nextKelas !== '',
                       }))
                     )}
-                    {renderUmurCells(
-                      m?.jenisKelamin ?? '',
-                      m?.umur ?? '',
-                      (g, raw) =>
-                        updateBasicRow('masuk', idx, (prev) => ({
-                          ...prev,
-                          ...handleUmurInput(raw, g),
-                        }))
+                    {renderGenderCells(m?.jenisKelamin ?? '', (nextGender) =>
+                      updateBasicRow('masuk', idx, (prev) => ({
+                        ...prev,
+                        jenisKelamin: nextGender,
+                      }))
                     )}
 
                     {/* Keluar inline cells */}
@@ -977,17 +1184,16 @@ export default function CensusView({
                       />
                     </td>
                     <td className={`${tdInputCell} group relative`}>
-                      <input
-                        type="text"
-                        value={k?.namaPasien ?? ''}
-                        aria-label={`Nama Pasien Keluar baris ${idx + 1}`}
-                        onChange={(e) =>
+                      <CensusPatientNameInput
+                        namaPasien={k?.namaPasien ?? ''}
+                        umur={k?.umur ?? ''}
+                        ariaLabel={`Nama Pasien Keluar baris ${idx + 1}`}
+                        onCommit={(parsed) =>
                           updateKeluarRow(idx, (prev) => ({
                             ...prev,
-                            namaPasien: e.target.value.toUpperCase(),
+                            ...parsed,
                           }))
                         }
-                        className="h-full w-full bg-transparent px-1.5 pr-5 text-[10px] text-black focus:outline-none"
                       />
                       {k && (
                         <button
@@ -995,7 +1201,7 @@ export default function CensusView({
                           onClick={() => handleDeleteRow('keluar', idx)}
                           title="Hapus baris pasien keluar"
                           aria-label={`Hapus baris pasien keluar ${idx + 1}`}
-                          className="no-print hidden group-hover:inline-flex absolute right-0.5 top-1/2 -translate-y-1/2 rounded bg-red-600 p-0.5 text-white"
+                          className="no-print hidden group-hover:inline-flex absolute right-0.5 top-1/2 -translate-y-1/2 rounded bg-red-600 p-0.5 text-white cursor-pointer"
                         >
                           <Trash2 className="h-2.5 w-2.5" />
                         </button>
@@ -1005,22 +1211,25 @@ export default function CensusView({
                       updateKeluarRow(idx, (prev) => ({
                         ...prev,
                         kelas: nextKelas,
+                        manualClassOverride: nextKelas !== '',
                       }))
                     )}
-                    {renderUmurCells(
-                      k?.jenisKelamin ?? '',
-                      k?.umur ?? '',
-                      (g, raw) =>
-                        updateKeluarRow(idx, (prev) => ({
-                          ...prev,
-                          ...handleUmurInput(raw, g),
-                        }))
-                    )}
-                    {renderPembayaranCells(k?.pembayaran ?? '', (nextPay) =>
+                    {renderGenderCells(k?.jenisKelamin ?? '', (nextGender) =>
                       updateKeluarRow(idx, (prev) => ({
                         ...prev,
-                        pembayaran: nextPay,
+                        jenisKelamin: nextGender,
                       }))
+                    )}
+                    {renderPembayaranSelect(
+                      k?.pembayaran ?? '',
+                      `Pembayaran Pasien Keluar baris ${idx + 1}`,
+                      (nextPay) => {
+                        emitJaminanWriteback(k, nextPay);
+                        updateKeluarRow(idx, (prev) => ({
+                          ...prev,
+                          pembayaran: nextPay,
+                        }));
+                      }
                     )}
                     <td className={tdInputCell}>
                       <input
@@ -1053,15 +1262,23 @@ export default function CensusView({
                             diagnosaKeluar: e.target.value.toUpperCase(),
                           }))
                         }
+                        onBlur={(e) =>
+                          emitDiagnosaPulangWriteback(k, {
+                            diagnosaKeluar: e.target.value.toUpperCase(),
+                          })
+                        }
                         className="h-full w-full bg-transparent px-1 text-center text-[10px] text-black focus:outline-none"
                       />
                     </td>
-                    {renderCaraPulangCells(k?.caraPulang ?? '', (nextWay) =>
+                    {renderCaraPulangCells(k?.caraPulang ?? '', (nextWay) => {
+                      if (nextWay) {
+                        emitDiagnosaPulangWriteback(k, { caraPulang: nextWay });
+                      }
                       updateKeluarRow(idx, (prev) => ({
                         ...prev,
                         caraPulang: nextWay,
-                      }))
-                    )}
+                      }));
+                    })}
                   </tr>
                 );
               })}
@@ -1089,10 +1306,15 @@ export default function CensusView({
                 </td>
                 <td className={tdTotalClass}>{summary.keluarTotals.umurL}</td>
                 <td className={tdTotalClass}>{summary.keluarTotals.umurP}</td>
-                <td className={tdTotalClass}>{summary.keluarTotals.payB}</td>
-                <td className={tdTotalClass}>{summary.keluarTotals.payK}</td>
-                <td className={tdTotalClass}>{summary.keluarTotals.payTHL}</td>
-                <td className={tdTotalClass}>{summary.keluarTotals.payT}</td>
+                <td
+                  className={tdTotalClass}
+                  title={formatPaymentTotalTooltip(summary.keluarTotals)}
+                >
+                  {summary.keluarTotals.payB +
+                    summary.keluarTotals.payK +
+                    summary.keluarTotals.payTHL +
+                    summary.keluarTotals.payT}
+                </td>
                 <td className={tdTotalClass}>
                   {summary.keluarTotals.totalLos}
                 </td>
@@ -1147,25 +1369,20 @@ export default function CensusView({
                     </th>
                   </tr>
                   <tr className="h-[18px]">
-                    <th rowSpan={3} className={thClass}>
+                    <th rowSpan={2} className={thClass}>
                       NO. RM
                     </th>
-                    <th rowSpan={3} className={thClass}>
+                    <th rowSpan={2} className={thClass}>
                       NAMA PASIEN
                     </th>
-                    <th colSpan={3} rowSpan={2} className={thClass}>
+                    <th colSpan={3} className={thClass}>
                       KELAS
                     </th>
-                    <th rowSpan={3} className={thClass}>
+                    <th rowSpan={2} className={thClass}>
                       NON KELAS
                     </th>
                     <th colSpan={2} className={thClass}>
-                      STATUS
-                    </th>
-                  </tr>
-                  <tr className="h-[18px]">
-                    <th colSpan={2} className={thClass}>
-                      UMUR
+                      JENIS KELAMIN
                     </th>
                   </tr>
                   <tr className="h-[18px]">
@@ -1196,24 +1413,23 @@ export default function CensusView({
                           />
                         </td>
                         <td className={`${tdInputCell} group relative`}>
-                          <input
-                            type="text"
-                            value={pIn?.namaPasien ?? ''}
-                            aria-label={`Nama Pasien Pindahan baris ${idx + 1}`}
-                            onChange={(e) =>
+                          <CensusPatientNameInput
+                            namaPasien={pIn?.namaPasien ?? ''}
+                            umur={pIn?.umur ?? ''}
+                            ariaLabel={`Nama Pasien Pindahan baris ${idx + 1}`}
+                            onCommit={(parsed) =>
                               updateBasicRow('pindahan', idx, (prev) => ({
                                 ...prev,
-                                namaPasien: e.target.value.toUpperCase(),
+                                ...parsed,
                               }))
                             }
-                            className="h-full w-full bg-transparent px-1.5 pr-5 text-[10px] text-black focus:outline-none"
                           />
                           {pIn && (
                             <button
                               type="button"
                               onClick={() => handleDeleteRow('pindahan', idx)}
                               title="Hapus baris pasien pindahan"
-                              className="no-print hidden group-hover:inline-flex absolute right-0.5 top-1/2 -translate-y-1/2 rounded bg-red-600 p-0.5 text-white"
+                              className="no-print hidden group-hover:inline-flex absolute right-0.5 top-1/2 -translate-y-1/2 rounded bg-red-600 p-0.5 text-white cursor-pointer"
                             >
                               <Trash2 className="h-2.5 w-2.5" />
                             </button>
@@ -1223,15 +1439,15 @@ export default function CensusView({
                           updateBasicRow('pindahan', idx, (prev) => ({
                             ...prev,
                             kelas: nextKelas,
+                            manualClassOverride: nextKelas !== '',
                           }))
                         )}
-                        {renderUmurCells(
+                        {renderGenderCells(
                           pIn?.jenisKelamin ?? '',
-                          pIn?.umur ?? '',
-                          (g, raw) =>
+                          (nextGender) =>
                             updateBasicRow('pindahan', idx, (prev) => ({
                               ...prev,
-                              ...handleUmurInput(raw, g),
+                              jenisKelamin: nextGender,
                             }))
                         )}
                       </tr>
@@ -1271,21 +1487,18 @@ export default function CensusView({
               >
                 <colgroup>
                   <col className="w-[10.50%]" />
-                  <col className="w-[32.50%]" />
+                  <col className="w-[38.50%]" />
                   <col className="w-[4.50%]" />
                   <col className="w-[4.50%]" />
                   <col className="w-[4.50%]" />
                   <col className="w-[9.00%]" />
                   <col className="w-[5.50%]" />
                   <col className="w-[5.50%]" />
-                  <col className="w-[5.50%]" />
-                  <col className="w-[5.50%]" />
-                  <col className="w-[7.00%]" />
-                  <col className="w-[5.50%]" />
+                  <col className="w-[17.50%]" />
                 </colgroup>
                 <thead>
                   <tr className="h-[24px]">
-                    <th colSpan={12} className={`${thTitleClass} text-[10px]`}>
+                    <th colSpan={9} className={`${thTitleClass} text-[10px]`}>
                       <div className="flex items-center justify-between px-1">
                         <span className="mx-auto pl-3">
                           PASIEN DIPINDAHKAN 24 JAM TERAKHIR
@@ -1303,28 +1516,27 @@ export default function CensusView({
                     </th>
                   </tr>
                   <tr className="h-[18px]">
-                    <th rowSpan={3} className={thClass}>
+                    <th rowSpan={2} className={thClass}>
                       NO. RM
                     </th>
-                    <th rowSpan={3} className={thClass}>
+                    <th rowSpan={2} className={thClass}>
                       NAMA PASIEN
                     </th>
-                    <th colSpan={3} rowSpan={2} className={thClass}>
+                    <th colSpan={3} className={thClass}>
                       KELAS
                     </th>
-                    <th rowSpan={3} className={thClass}>
+                    <th rowSpan={2} className={thClass}>
                       NON KELAS
                     </th>
-                    <th colSpan={6} className={thClass}>
-                      STATUS
-                    </th>
-                  </tr>
-                  <tr className="h-[18px]">
                     <th colSpan={2} className={thClass}>
-                      UMUR
+                      JENIS KELAMIN
                     </th>
-                    <th colSpan={4} className={thClass}>
-                      PEMBAYARAN
+                    <th rowSpan={2} className={thClass}>
+                      <span className="block leading-tight">
+                        JENIS
+                        <br />
+                        PEMBAYARAN
+                      </span>
                     </th>
                   </tr>
                   <tr className="h-[18px]">
@@ -1333,10 +1545,6 @@ export default function CensusView({
                     <th className={thClass}>3</th>
                     <th className={thClass}>L</th>
                     <th className={thClass}>P</th>
-                    <th className={thClass}>B</th>
-                    <th className={thClass}>K</th>
-                    <th className={thClass}>THL</th>
-                    <th className={thClass}>T</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1359,17 +1567,16 @@ export default function CensusView({
                           />
                         </td>
                         <td className={`${tdInputCell} group relative`}>
-                          <input
-                            type="text"
-                            value={pOut?.namaPasien ?? ''}
-                            aria-label={`Nama Pasien Dipindahkan baris ${idx + 1}`}
-                            onChange={(e) =>
+                          <CensusPatientNameInput
+                            namaPasien={pOut?.namaPasien ?? ''}
+                            umur={pOut?.umur ?? ''}
+                            ariaLabel={`Nama Pasien Dipindahkan baris ${idx + 1}`}
+                            onCommit={(parsed) =>
                               updateDipindahkanRow(idx, (prev) => ({
                                 ...prev,
-                                namaPasien: e.target.value.toUpperCase(),
+                                ...parsed,
                               }))
                             }
-                            className="h-full w-full bg-transparent px-1.5 pr-5 text-[10px] text-black focus:outline-none"
                           />
                           {pOut && (
                             <button
@@ -1378,7 +1585,7 @@ export default function CensusView({
                                 handleDeleteRow('dipindahkan', idx)
                               }
                               title="Hapus baris pasien dipindahkan"
-                              className="no-print hidden group-hover:inline-flex absolute right-0.5 top-1/2 -translate-y-1/2 rounded bg-red-600 p-0.5 text-white"
+                              className="no-print hidden group-hover:inline-flex absolute right-0.5 top-1/2 -translate-y-1/2 rounded bg-red-600 p-0.5 text-white cursor-pointer"
                             >
                               <Trash2 className="h-2.5 w-2.5" />
                             </button>
@@ -1388,24 +1595,27 @@ export default function CensusView({
                           updateDipindahkanRow(idx, (prev) => ({
                             ...prev,
                             kelas: nextKelas,
+                            manualClassOverride: nextKelas !== '',
                           }))
                         )}
-                        {renderUmurCells(
+                        {renderGenderCells(
                           pOut?.jenisKelamin ?? '',
-                          pOut?.umur ?? '',
-                          (g, raw) =>
+                          (nextGender) =>
                             updateDipindahkanRow(idx, (prev) => ({
                               ...prev,
-                              ...handleUmurInput(raw, g),
+                              jenisKelamin: nextGender,
                             }))
                         )}
-                        {renderPembayaranCells(
+                        {renderPembayaranSelect(
                           pOut?.pembayaran ?? '',
-                          (nextPay) =>
+                          `Pembayaran Pasien Dipindahkan baris ${idx + 1}`,
+                          (nextPay) => {
+                            emitJaminanWriteback(pOut, nextPay);
                             updateDipindahkanRow(idx, (prev) => ({
                               ...prev,
                               pembayaran: nextPay,
-                            }))
+                            }));
+                          }
                         )}
                       </tr>
                     );
@@ -1433,17 +1643,14 @@ export default function CensusView({
                     <td className={tdTotalClass}>
                       {summary.dipindahkanTotals.umurP}
                     </td>
-                    <td className={tdTotalClass}>
-                      {summary.dipindahkanTotals.payB}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.dipindahkanTotals.payK}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.dipindahkanTotals.payTHL}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.dipindahkanTotals.payT}
+                    <td
+                      className={tdTotalClass}
+                      title={formatPaymentTotalTooltip(summary.dipindahkanTotals)}
+                    >
+                      {summary.dipindahkanTotals.payB +
+                        summary.dipindahkanTotals.payK +
+                        summary.dipindahkanTotals.payTHL +
+                        summary.dipindahkanTotals.payT}
                     </td>
                   </tr>
                 </tbody>
@@ -1459,22 +1666,19 @@ export default function CensusView({
               >
                 <colgroup>
                   <col className="w-[10.00%]" />
-                  <col className="w-[26.00%]" />
+                  <col className="w-[29.00%]" />
                   <col className="w-[3.80%]" />
                   <col className="w-[3.80%]" />
                   <col className="w-[3.80%]" />
                   <col className="w-[7.60%]" />
                   <col className="w-[4.60%]" />
                   <col className="w-[4.60%]" />
-                  <col className="w-[4.20%]" />
-                  <col className="w-[4.20%]" />
-                  <col className="w-[5.60%]" />
-                  <col className="w-[4.20%]" />
+                  <col className="w-[15.20%]" />
                   <col className="w-[17.60%]" />
                 </colgroup>
                 <thead>
                   <tr className="h-[24px]">
-                    <th colSpan={13} className={`${thTitleClass} text-[10px]`}>
+                    <th colSpan={10} className={`${thTitleClass} text-[10px]`}>
                       <div className="flex items-center justify-between px-1">
                         <span className="mx-auto pl-3">
                           PASIEN MENINGGAL DUNIA SEBELUM 48 JAM
@@ -1492,31 +1696,30 @@ export default function CensusView({
                     </th>
                   </tr>
                   <tr className="h-[18px]">
-                    <th rowSpan={3} className={thClass}>
+                    <th rowSpan={2} className={thClass}>
                       NO. RM
                     </th>
-                    <th rowSpan={3} className={thClass}>
+                    <th rowSpan={2} className={thClass}>
                       NAMA PASIEN
                     </th>
-                    <th colSpan={3} rowSpan={2} className={thClass}>
+                    <th colSpan={3} className={thClass}>
                       KELAS
                     </th>
-                    <th rowSpan={3} className={thClass}>
+                    <th rowSpan={2} className={thClass}>
                       NON KELAS
                     </th>
-                    <th colSpan={6} className={thClass}>
-                      STATUS
-                    </th>
-                    <th rowSpan={3} className={thClass}>
-                      DIAGNOSA KELUAR
-                    </th>
-                  </tr>
-                  <tr className="h-[18px]">
                     <th colSpan={2} className={thClass}>
-                      UMUR
+                      JENIS KELAMIN
                     </th>
-                    <th colSpan={4} className={thClass}>
-                      PEMBAYARAN
+                    <th rowSpan={2} className={thClass}>
+                      <span className="block leading-tight">
+                        JENIS
+                        <br />
+                        PEMBAYARAN
+                      </span>
+                    </th>
+                    <th rowSpan={2} className={thClass}>
+                      DIAGNOSA KELUAR
                     </th>
                   </tr>
                   <tr className="h-[18px]">
@@ -1525,10 +1728,6 @@ export default function CensusView({
                     <th className={thClass}>3</th>
                     <th className={thClass}>L</th>
                     <th className={thClass}>P</th>
-                    <th className={thClass}>B</th>
-                    <th className={thClass}>K</th>
-                    <th className={thClass}>THL</th>
-                    <th className={thClass}>T</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1555,21 +1754,20 @@ export default function CensusView({
                           />
                         </td>
                         <td className={`${tdInputCell} group relative`}>
-                          <input
-                            type="text"
-                            value={d?.namaPasien ?? ''}
-                            aria-label={`Nama Pasien Meninggal <48 Jam baris ${idx + 1}`}
-                            onChange={(e) =>
+                          <CensusPatientNameInput
+                            namaPasien={d?.namaPasien ?? ''}
+                            umur={d?.umur ?? ''}
+                            ariaLabel={`Nama Pasien Meninggal <48 Jam baris ${idx + 1}`}
+                            onCommit={(parsed) =>
                               updateMeninggalRow(
                                 'meninggalKurang48',
                                 idx,
                                 (prev) => ({
                                   ...prev,
-                                  namaPasien: e.target.value.toUpperCase(),
+                                  ...parsed,
                                 })
                               )
                             }
-                            className="h-full w-full bg-transparent px-1.5 pr-5 text-[10px] text-black focus:outline-none"
                           />
                           {d && (
                             <button
@@ -1578,7 +1776,7 @@ export default function CensusView({
                                 handleDeleteRow('meninggalKurang48', idx)
                               }
                               title="Hapus baris ini"
-                              className="no-print hidden group-hover:inline-flex absolute right-0.5 top-1/2 -translate-y-1/2 rounded bg-red-600 p-0.5 text-white"
+                              className="no-print hidden group-hover:inline-flex absolute right-0.5 top-1/2 -translate-y-1/2 rounded bg-red-600 p-0.5 text-white cursor-pointer"
                             >
                               <Trash2 className="h-2.5 w-2.5" />
                             </button>
@@ -1591,25 +1789,27 @@ export default function CensusView({
                             (prev) => ({
                               ...prev,
                               kelas: nextKelas,
+                              manualClassOverride: nextKelas !== '',
                             })
                           )
                         )}
-                        {renderUmurCells(
+                        {renderGenderCells(
                           d?.jenisKelamin ?? '',
-                          d?.umur ?? '',
-                          (g, raw) =>
+                          (nextGender) =>
                             updateMeninggalRow(
                               'meninggalKurang48',
                               idx,
                               (prev) => ({
                                 ...prev,
-                                ...handleUmurInput(raw, g),
+                                jenisKelamin: nextGender,
                               })
                             )
                         )}
-                        {renderPembayaranCells(
+                        {renderPembayaranSelect(
                           d?.pembayaran ?? '',
-                          (nextPay) =>
+                          `Pembayaran Meninggal <48 Jam baris ${idx + 1}`,
+                          (nextPay) => {
+                            emitJaminanWriteback(d, nextPay);
                             updateMeninggalRow(
                               'meninggalKurang48',
                               idx,
@@ -1617,7 +1817,8 @@ export default function CensusView({
                                 ...prev,
                                 pembayaran: nextPay,
                               })
-                            )
+                            );
+                          }
                         )}
                         <td className={tdInputCell}>
                           <input
@@ -1633,6 +1834,11 @@ export default function CensusView({
                                   diagnosaKeluar: e.target.value.toUpperCase(),
                                 })
                               )
+                            }
+                            onBlur={(e) =>
+                              emitDiagnosaPulangWriteback(d, {
+                                diagnosaKeluar: e.target.value.toUpperCase(),
+                              })
                             }
                             className="h-full w-full bg-transparent px-1 text-center text-[10px] text-black focus:outline-none"
                           />
@@ -1662,17 +1868,16 @@ export default function CensusView({
                     <td className={tdTotalClass}>
                       {summary.meninggalKurang48Totals.umurP}
                     </td>
-                    <td className={tdTotalClass}>
-                      {summary.meninggalKurang48Totals.payB}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.meninggalKurang48Totals.payK}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.meninggalKurang48Totals.payTHL}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.meninggalKurang48Totals.payT}
+                    <td
+                      className={tdTotalClass}
+                      title={formatPaymentTotalTooltip(
+                        summary.meninggalKurang48Totals
+                      )}
+                    >
+                      {summary.meninggalKurang48Totals.payB +
+                        summary.meninggalKurang48Totals.payK +
+                        summary.meninggalKurang48Totals.payTHL +
+                        summary.meninggalKurang48Totals.payT}
                     </td>
                     <td className="border border-black bg-[#D9D9D9]" />
                   </tr>
@@ -1686,22 +1891,19 @@ export default function CensusView({
               >
                 <colgroup>
                   <col className="w-[10.00%]" />
-                  <col className="w-[26.00%]" />
+                  <col className="w-[29.00%]" />
                   <col className="w-[3.80%]" />
                   <col className="w-[3.80%]" />
                   <col className="w-[3.80%]" />
                   <col className="w-[7.60%]" />
                   <col className="w-[4.60%]" />
                   <col className="w-[4.60%]" />
-                  <col className="w-[4.20%]" />
-                  <col className="w-[4.20%]" />
-                  <col className="w-[5.60%]" />
-                  <col className="w-[4.20%]" />
+                  <col className="w-[15.20%]" />
                   <col className="w-[17.60%]" />
                 </colgroup>
                 <thead>
                   <tr className="h-[24px]">
-                    <th colSpan={13} className={`${thTitleClass} text-[10px]`}>
+                    <th colSpan={10} className={`${thTitleClass} text-[10px]`}>
                       <div className="flex items-center justify-between px-1">
                         <span className="mx-auto pl-3">
                           PASIEN MENINGGAL DUNIA SESUDAH 48 JAM
@@ -1719,31 +1921,30 @@ export default function CensusView({
                     </th>
                   </tr>
                   <tr className="h-[18px]">
-                    <th rowSpan={3} className={thClass}>
+                    <th rowSpan={2} className={thClass}>
                       NO. RM
                     </th>
-                    <th rowSpan={3} className={thClass}>
+                    <th rowSpan={2} className={thClass}>
                       NAMA PASIEN
                     </th>
-                    <th colSpan={3} rowSpan={2} className={thClass}>
+                    <th colSpan={3} className={thClass}>
                       KELAS
                     </th>
-                    <th rowSpan={3} className={thClass}>
+                    <th rowSpan={2} className={thClass}>
                       NON KELAS
                     </th>
-                    <th colSpan={6} className={thClass}>
-                      STATUS
-                    </th>
-                    <th rowSpan={3} className={thClass}>
-                      DIAGNOSA KELUAR
-                    </th>
-                  </tr>
-                  <tr className="h-[18px]">
                     <th colSpan={2} className={thClass}>
-                      UMUR
+                      JENIS KELAMIN
                     </th>
-                    <th colSpan={4} className={thClass}>
-                      PEMBAYARAN
+                    <th rowSpan={2} className={thClass}>
+                      <span className="block leading-tight">
+                        JENIS
+                        <br />
+                        PEMBAYARAN
+                      </span>
+                    </th>
+                    <th rowSpan={2} className={thClass}>
+                      DIAGNOSA KELUAR
                     </th>
                   </tr>
                   <tr className="h-[18px]">
@@ -1752,10 +1953,6 @@ export default function CensusView({
                     <th className={thClass}>3</th>
                     <th className={thClass}>L</th>
                     <th className={thClass}>P</th>
-                    <th className={thClass}>B</th>
-                    <th className={thClass}>K</th>
-                    <th className={thClass}>THL</th>
-                    <th className={thClass}>T</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1782,21 +1979,20 @@ export default function CensusView({
                           />
                         </td>
                         <td className={`${tdInputCell} group relative`}>
-                          <input
-                            type="text"
-                            value={d?.namaPasien ?? ''}
-                            aria-label={`Nama Pasien Meninggal >48 Jam baris ${idx + 1}`}
-                            onChange={(e) =>
+                          <CensusPatientNameInput
+                            namaPasien={d?.namaPasien ?? ''}
+                            umur={d?.umur ?? ''}
+                            ariaLabel={`Nama Pasien Meninggal >48 Jam baris ${idx + 1}`}
+                            onCommit={(parsed) =>
                               updateMeninggalRow(
                                 'meninggalLebih48',
                                 idx,
                                 (prev) => ({
                                   ...prev,
-                                  namaPasien: e.target.value.toUpperCase(),
+                                  ...parsed,
                                 })
                               )
                             }
-                            className="h-full w-full bg-transparent px-1.5 pr-5 text-[10px] text-black focus:outline-none"
                           />
                           {d && (
                             <button
@@ -1805,7 +2001,7 @@ export default function CensusView({
                                 handleDeleteRow('meninggalLebih48', idx)
                               }
                               title="Hapus baris ini"
-                              className="no-print hidden group-hover:inline-flex absolute right-0.5 top-1/2 -translate-y-1/2 rounded bg-red-600 p-0.5 text-white"
+                              className="no-print hidden group-hover:inline-flex absolute right-0.5 top-1/2 -translate-y-1/2 rounded bg-red-600 p-0.5 text-white cursor-pointer"
                             >
                               <Trash2 className="h-2.5 w-2.5" />
                             </button>
@@ -1818,25 +2014,27 @@ export default function CensusView({
                             (prev) => ({
                               ...prev,
                               kelas: nextKelas,
+                              manualClassOverride: nextKelas !== '',
                             })
                           )
                         )}
-                        {renderUmurCells(
+                        {renderGenderCells(
                           d?.jenisKelamin ?? '',
-                          d?.umur ?? '',
-                          (g, raw) =>
+                          (nextGender) =>
                             updateMeninggalRow(
                               'meninggalLebih48',
                               idx,
                               (prev) => ({
                                 ...prev,
-                                ...handleUmurInput(raw, g),
+                                jenisKelamin: nextGender,
                               })
                             )
                         )}
-                        {renderPembayaranCells(
+                        {renderPembayaranSelect(
                           d?.pembayaran ?? '',
-                          (nextPay) =>
+                          `Pembayaran Meninggal >48 Jam baris ${idx + 1}`,
+                          (nextPay) => {
+                            emitJaminanWriteback(d, nextPay);
                             updateMeninggalRow(
                               'meninggalLebih48',
                               idx,
@@ -1844,7 +2042,8 @@ export default function CensusView({
                                 ...prev,
                                 pembayaran: nextPay,
                               })
-                            )
+                            );
+                          }
                         )}
                         <td className={tdInputCell}>
                           <input
@@ -1860,6 +2059,11 @@ export default function CensusView({
                                   diagnosaKeluar: e.target.value.toUpperCase(),
                                 })
                               )
+                            }
+                            onBlur={(e) =>
+                              emitDiagnosaPulangWriteback(d, {
+                                diagnosaKeluar: e.target.value.toUpperCase(),
+                              })
                             }
                             className="h-full w-full bg-transparent px-1 text-center text-[10px] text-black focus:outline-none"
                           />
@@ -1889,17 +2093,16 @@ export default function CensusView({
                     <td className={tdTotalClass}>
                       {summary.meninggalLebih48Totals.umurP}
                     </td>
-                    <td className={tdTotalClass}>
-                      {summary.meninggalLebih48Totals.payB}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.meninggalLebih48Totals.payK}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.meninggalLebih48Totals.payTHL}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.meninggalLebih48Totals.payT}
+                    <td
+                      className={tdTotalClass}
+                      title={formatPaymentTotalTooltip(
+                        summary.meninggalLebih48Totals
+                      )}
+                    >
+                      {summary.meninggalLebih48Totals.payB +
+                        summary.meninggalLebih48Totals.payK +
+                        summary.meninggalLebih48Totals.payTHL +
+                        summary.meninggalLebih48Totals.payT}
                     </td>
                     <td className="border border-black bg-[#D9D9D9]" />
                   </tr>
@@ -1914,7 +2117,7 @@ export default function CensusView({
           <div className="mt-2.5 flex items-start gap-6">
             {/* Left: REKAPITULASI TABLE (46.2% fluid full-fit) */}
             <div className="w-[46.2%] min-w-[460px] shrink-0">
-              <div className="border border-b-0 border-black bg-[#0F4ABE] py-1 text-center font-bold text-[10px] text-white uppercase">
+              <div className="border border-b-0 border-black bg-[#02499C] py-1 text-center font-bold text-[10px] text-white uppercase">
                 REKAPITULASI
               </div>
               <table
@@ -1971,7 +2174,7 @@ export default function CensusView({
                             e.target.value
                           )
                         }
-                        className="w-full bg-transparent text-center font-bold font-mono text-[10px] text-black focus:outline-none"
+                        className="w-full bg-transparent text-center font-bold font-mono text-[10px] text-black focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       />
                     </td>
                     <td className={tdInputCell}>
@@ -1985,7 +2188,7 @@ export default function CensusView({
                             e.target.value
                           )
                         }
-                        className="w-full bg-transparent text-center font-bold font-mono text-[10px] text-black focus:outline-none"
+                        className="w-full bg-transparent text-center font-bold font-mono text-[10px] text-black focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       />
                     </td>
                   </tr>
@@ -2038,10 +2241,7 @@ export default function CensusView({
                     >
                       LAMA DIRAWAT (LOS)
                     </td>
-                    <td
-                      colSpan={2}
-                      className="border border-black bg-white px-2 py-0.5 text-left font-bold font-mono text-[10px]"
-                    >
+                    <td colSpan={2} className={tdTotalClass}>
                       {summary.recap.totalLos}
                     </td>
                   </tr>
@@ -2247,7 +2447,7 @@ export default function CensusView({
                             e.target.value
                           )
                         }
-                        className="w-full bg-transparent text-center font-bold font-mono text-[10px] text-black focus:outline-none"
+                        className="w-full bg-transparent text-center font-bold font-mono text-[10px] text-black focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       />
                     </td>
                   </tr>
@@ -2306,6 +2506,66 @@ export default function CensusView({
           </div>
         </div>
       </div>
+
+      {/* Modal Konfirmasi Hapus Baris Sensus (Ya / Tidak) */}
+      {pendingDelete && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="confirm-delete-census-title"
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
+          onClick={() => setPendingDelete(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl border border-[#E6E9F5] bg-white p-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2
+              id="confirm-delete-census-title"
+              className="font-heading text-sm font-bold text-[#171928]"
+            >
+              Konfirmasi Hapus Data
+            </h2>
+            <p className="mt-2 text-xs leading-relaxed text-[#555B75]">
+              Apakah Anda yakin ingin menghapus data{' '}
+              <span className="font-bold text-[#171928]">
+                {pendingDelete.namaPasien || `baris ke-${pendingDelete.idx + 1}`}
+              </span>
+              {pendingDelete.noRM ? (
+                <>
+                  {' '}
+                  (No. RM{' '}
+                  <span className="font-mono font-bold text-[#171928]">
+                    {pendingDelete.noRM}
+                  </span>
+                  )
+                </>
+              ) : null}{' '}
+              pada tabel{' '}
+              <span className="font-semibold text-[#171928]">
+                {SECTION_LABELS[pendingDelete.section]}
+              </span>
+              ?
+            </p>
+            <div className="mt-5 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setPendingDelete(null)}
+                className="rounded-full border border-[#DCE0EE] bg-white px-4 py-1.5 text-xs font-semibold text-[#171928] hover:bg-[#F5F7FC] transition-colors cursor-pointer"
+              >
+                Tidak
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteRow}
+                className="rounded-full bg-red-600 px-5 py-1.5 text-xs font-semibold text-white hover:bg-red-700 transition-colors cursor-pointer"
+              >
+                Ya
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
