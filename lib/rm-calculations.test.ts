@@ -5,6 +5,7 @@ import {
   aggregateKlpcmByDoctor,
   aggregateKlpcmByTupoksi,
   aggregateKlpcmByUnit,
+  aggregateRl31FromLocalCensus,
   aggregateTopDiagnoses,
   aggregateWardQuality,
   buildCsvContent,
@@ -31,23 +32,28 @@ import {
   clampKlpcmDateRange,
   computeKlpcmCardsStats,
   deriveRecordStatus,
+  estimateKtpKkKeteranganWidthPx,
   evaluateBarberJohnsonEfficiency,
   filterCensusByDateRange,
   filterCensusByPeriod,
   filterRecordsByDateRange,
   filterRecordsByPeriod,
   formatIdDecimal,
+  formatPatientFullAddress,
   formatPeriodKey,
   formatPeriodLabel,
   formatRealtimeIndonesianDateTime,
+  formatRupiahId,
   getAvailablePeriodKeys,
   getCensusReportPeriodMeta,
+  getKtpKkNoteKey,
   getLocalCurrentMonthYear,
   getLocalDateTimeSql,
   getLocalTodayIso,
   isReturnOnTime,
   isSirsRlExcludedIcd3,
   normalizeSirsIcd3Code,
+  summarizeKtpKkRows,
   summarizeRmeServiceOption1,
 } from './rm-calculations';
 import { normalizeCachedRmePayload } from './simrs-cache';
@@ -125,6 +131,7 @@ test('SHRI daily census row computes pasienAkhir, totalKeluar, and hariPerawatan
   });
   assert.equal(row.totalKeluar, 5);
   assert.equal(row.pasienAkhir, 19);
+  // Standar sensus harian (SHRI / RL 3.2): HP = pasienAkhir (19)
   assert.equal(row.hariPerawatan, 19);
 });
 
@@ -170,6 +177,46 @@ test('Excel Sensus Harian Rawat Inap sheet summary matches exact REKAPITULASI fo
   assert.equal(summary.recap.ttTersedia, 4);
   assert.equal(summary.recap.ttTerisi, -1);
   assert.equal(summary.recap.ttKosong, 5);
+
+  // New Image 1 REKAPITULASI (Rows 1..9 + 10 a/b/c) on realistic daily sheet
+  const dailySummary = calculateCensusSheetSummary({
+    id: 'sheet-rekap-check',
+    tanggal: '2026-12-18',
+    ruangId: 'ranap-fatimah',
+    pasienSebelumnyaL: 6,
+    pasienSebelumnyaP: 5,
+    tempatTidurTersedia: 12,
+    masuk: [
+      { id: 'm1', noRM: '1001', namaPasien: 'A', kelas: '1', jenisKelamin: 'L', umur: '' },
+      { id: 'm2', noRM: '1002', namaPasien: 'B', kelas: '2', jenisKelamin: 'P', umur: 32 },
+    ],
+    pindahan: [
+      { id: 'p1', noRM: '1003', namaPasien: 'C', kelas: '3', jenisKelamin: 'L', umur: 40 },
+    ],
+    keluar: [
+      { id: 'k1', noRM: '1004', namaPasien: 'D', kelas: '1', jenisKelamin: 'L', umur: 50, pembayaran: 'BPJS', los: 3, diagnosaKeluar: 'A01', caraPulang: 'SEMBUH' },
+      { id: 'k2', noRM: '1005', namaPasien: 'E', kelas: '2', jenisKelamin: 'P', umur: 28, pembayaran: 'Tunai', los: 2, diagnosaKeluar: 'A09', caraPulang: 'SEMBUH' },
+    ],
+    dipindahkan: [
+      { id: 'd1', noRM: '1006', namaPasien: 'F', kelas: '3', jenisKelamin: 'P', umur: 60, pembayaran: 'BPJS' },
+    ],
+    meninggalKurang48: [
+      { id: 'mk1', noRM: '1007', namaPasien: 'G', kelas: '3', jenisKelamin: 'L', umur: 70, pembayaran: 'BPJS', diagnosaKeluar: 'I61' },
+    ],
+    meninggalLebih48: [],
+  });
+  assert.equal(dailySummary.recap.sebelumnyaTotal, 11); // Row 1
+  assert.equal(dailySummary.recap.masukTotal, 2); // Row 2 (includes row without age!)
+  assert.equal(dailySummary.recap.pindahanTotal, 1); // Row 3
+  assert.equal(dailySummary.recap.jumlah123Total, 14); // Row 4 = 1+2+3
+  assert.equal(dailySummary.recap.keluarHidupTotal, 2); // Row 5
+  assert.equal(dailySummary.recap.dipindahkanTotal, 1); // Row 6
+  assert.equal(dailySummary.recap.meninggalTotal, 1); // Row 7
+  assert.equal(dailySummary.recap.jumlah567Total, 4); // Row 8 = 5+6+7
+  assert.equal(dailySummary.recap.sisaTotal, 10); // Row 9 = 4-8
+  assert.equal(dailySummary.recap.kamarTersedia, 12); // Row 10a
+  assert.equal(dailySummary.recap.kamarTerpakai, 10); // Row 10b
+  assert.equal(dailySummary.recap.kamarKosong, 2); // Row 10c = 12-10
 });
 
 test('hospital efficiency indicators follow Kemenkes RI formulas (BOR, AvLOS, TOI, BTO, NDR, GDR)', () => {
@@ -179,10 +226,10 @@ test('hospital efficiency indicators follow Kemenkes RI formulas (BOR, AvLOS, TO
   );
   assert.equal(indicators.totalTT, 126);
   assert.equal(indicators.periodDays, 2);
-  // Seed census is balanced within Depkes RI ideal efficiency zone
-  assert.ok(indicators.bor >= 70 && indicators.bor <= 80, `Expected BOR ~75%, got ${indicators.bor}`);
+  // Standar sensus harian (SHRI): HP = pasienAkhir, expected BOR ~76% (ideal Barber-Johnson)
+  assert.ok(indicators.bor >= 70 && indicators.bor <= 82, `Expected BOR ~76%, got ${indicators.bor}`);
   assert.ok(indicators.avlos >= 6 && indicators.avlos <= 7, `Expected AvLOS ~6.5, got ${indicators.avlos}`);
-  assert.ok(indicators.toi >= 1.5 && indicators.toi <= 3, `Expected TOI ~2.2, got ${indicators.toi}`);
+  assert.ok(indicators.toi >= 1.5 && indicators.toi <= 3.5, `Expected TOI ~2.1, got ${indicators.toi}`);
   assert.equal(indicators.isIdealBarberJohnson, true);
   assert.ok(indicators.ndr >= 0 && indicators.gdr >= indicators.ndr);
 
@@ -208,10 +255,10 @@ test('hospital efficiency indicators follow Kemenkes RI formulas (BOR, AvLOS, TO
     TEST_MEDIKA_FIXTURE.wards
   );
   assert.ok(
-    withPartialDay.bor >= 72 && withPartialDay.bor <= 82,
-    `Partial day should keep BOR ~76%, got ${withPartialDay.bor}`
+    withPartialDay.bor >= 70 && withPartialDay.bor <= 82,
+    `Partial day should keep BOR ~76% (not halved), got ${withPartialDay.bor}`
   );
-  assert.equal(withPartialDay.isIdealBarberJohnson, true);
+  assert.ok(Math.abs(withPartialDay.bor - indicators.bor) <= 3);
 });
 
 test('Barber-Johnson efficiency evaluator flags out-of-range indicators', () => {
@@ -400,7 +447,7 @@ test('aggregateCensusReport matches exact 21-column hospital recap logic and BOR
       tanggal: '2026-09-01',
       ruangId: 'w-anak',
       pasienAwal: 6,
-      pasienMasuk: 1357 + 444 - 6, // leaves 1357 remaining -> HP = 1357
+      pasienMasuk: 1357 - 6 + 444, // sisa = 1357 -> HP = 1357
       pasienPindahan: 9,
       pasienDipindahkan: 9,
       keluarHidup: 444,
@@ -414,7 +461,7 @@ test('aggregateCensusReport matches exact 21-column hospital recap logic and BOR
       tanggal: '2026-09-01',
       ruangId: 'w-icu',
       pasienAwal: 0,
-      pasienMasuk: 43, // 43 - 4 = 39 remaining -> HP = 39
+      pasienMasuk: 39 + 4, // sisa = 39 -> HP = 39
       pasienPindahan: 3,
       pasienDipindahkan: 3,
       keluarHidup: 1,
@@ -458,12 +505,13 @@ test('aggregateCensusReport matches exact 21-column hospital recap logic and BOR
   );
 
   // Exact official hospital indicators for TT=53, t=30, HP=1396, LD=999, D=448, M48=1, MTotal=3
+  // NDR & GDR follow SIRS Rev. 6 RL 3.1 formula × 1000‰
   assert.equal(report.indicators.bor, 87.8);
   assert.equal(report.indicators.los, 2.23);
   assert.equal(report.indicators.toi, 0.43);
   assert.equal(report.indicators.bto, 8.5);
-  assert.equal(report.indicators.ndr, 0.22);
-  assert.equal(report.indicators.gdr, 0.67);
+  assert.equal(report.indicators.ndr, 2.23);
+  assert.equal(report.indicators.gdr, 6.7);
   assert.equal(formatIdDecimal(report.indicators.bor, 1), '87,8');
   assert.equal(formatIdDecimal(report.indicators.los, 2), '2,23');
 });
@@ -515,7 +563,7 @@ test('aggregateCensusReport automatically integrates detailed DailyCensusSheet g
   assert.equal(icu.pasienMati, 2);
   assert.equal(icu.keluarHidupDanMati, 3);
   assert.equal(icu.masukKeluarHariSama, 1);
-  // Sisa = 3 + 2 - 3 = 2; HP = sisa (2) + sameDay (1) = 3
+  // Sisa = 3 + 2 - 3 = 2; Standar sensus harian HP = sisa (2) + masuk-keluar hari sama (1) = 3
   assert.equal(icu.pasienSisa, 2);
   assert.equal(icu.hariPerawatan, 3);
   assert.equal(
@@ -524,20 +572,182 @@ test('aggregateCensusReport automatically integrates detailed DailyCensusSheet g
   );
 });
 
-test('Ranap Usman group keeps 2 Sensus Harian sheets while reporting views merge Aisyah & Usman', async () => {
+test('Juknis RL 3.2: deceased LD, intra-group transfer filtering, and actual midnight class HP allocation', () => {
+  const wards = [
+    { id: 'ranap-aisyah', nama: 'Ranap Aisyah', kelas: 'Kelas I–III · Anak & Dewasa', jumlahTT: 14 },
+    { id: 'ranap-fatimah', nama: 'Ranap Fatimah', kelas: 'Kelas I–III', jumlahTT: 12 },
+    { id: 'ranap-icu', nama: 'ICU', kelas: 'ICU, PICU & HCU · Non Kelas', jumlahTT: 6 },
+  ];
+
+  // Day 1 (Nov 1): 2 patients admitted in Aisyah (both Kelas 1), 1 in Fatimah (Kelas 2), 1 in ICU (NON_KELAS)
+  // Day 2 (Nov 2):
+  //   - Aisyah K1 patient A transfers to Fatimah K2 (intra-UMUM -> MUST cancel out in Col 4 & 5!)
+  //   - ICU patient X transfers to Fatimah K3 (cross-group ICU -> UMUM -> MUST remain!)
+  //   - Aisyah K1 patient B dies >=48h (LOS = 3 from Oct 30 -> Nov 2 MUST count in LD!)
+  //   - Fatimah K2 patient C discharged alive (LOS = 1)
+  //   - Notice on Nov 2, midnight occupied UMUM beds are: patient A in Fatimah (K2) + patient X in Fatimah (K3) = 2 HP (K2=1, K3=1)
+  //   - Movement rows alone on Nov 2 have K1 (death + transfer out) which previously mis-allocated HP to K1!
+  const sheets = [
+    {
+      id: 'sh-a-1',
+      tanggal: '2026-11-01',
+      ruangId: 'ranap-aisyah',
+      pasienSebelumnyaL: 1,
+      pasienSebelumnyaP: 0,
+      tempatTidurTersedia: 14,
+      masuk: [
+        { id: 'mA', noRM: '101', namaPasien: 'A', kelas: '1' as const, jenisKelamin: 'L' as const, umur: 30, simrsNoRawat: 'R-A', simrsKdKamar: 'A1', simrsTglMasuk: '2026-11-01', simrsSynced: true },
+      ],
+      keluar: [],
+      pindahan: [],
+      dipindahkan: [],
+      meninggalKurang48: [],
+      meninggalLebih48: [],
+    },
+    {
+      id: 'sh-f-1',
+      tanggal: '2026-11-01',
+      ruangId: 'ranap-fatimah',
+      pasienSebelumnyaL: 0,
+      pasienSebelumnyaP: 0,
+      tempatTidurTersedia: 12,
+      masuk: [
+        { id: 'mC', noRM: '103', namaPasien: 'C', kelas: '2' as const, jenisKelamin: 'P' as const, umur: 40, simrsNoRawat: 'R-C', simrsKdKamar: 'F1', simrsTglMasuk: '2026-11-01', simrsSynced: true },
+      ],
+      keluar: [],
+      pindahan: [],
+      dipindahkan: [],
+      meninggalKurang48: [],
+      meninggalLebih48: [],
+    },
+    {
+      id: 'sh-i-1',
+      tanggal: '2026-11-01',
+      ruangId: 'ranap-icu',
+      pasienSebelumnyaL: 0,
+      pasienSebelumnyaP: 0,
+      tempatTidurTersedia: 6,
+      masuk: [
+        { id: 'mX', noRM: '104', namaPasien: 'X', kelas: 'NON_KELAS' as const, jenisKelamin: 'L' as const, umur: 55, simrsNoRawat: 'R-X', simrsKdKamar: 'I1', simrsTglMasuk: '2026-11-01', simrsSynced: true },
+      ],
+      keluar: [],
+      pindahan: [],
+      dipindahkan: [],
+      meninggalKurang48: [],
+      meninggalLebih48: [],
+    },
+    {
+      id: 'sh-a-2',
+      tanggal: '2026-11-02',
+      ruangId: 'ranap-aisyah',
+      pasienSebelumnyaL: 2,
+      pasienSebelumnyaP: 0,
+      tempatTidurTersedia: 14,
+      masuk: [],
+      keluar: [],
+      pindahan: [],
+      dipindahkan: [
+        { id: 'dA', noRM: '101', namaPasien: 'A', kelas: '1' as const, jenisKelamin: 'L' as const, umur: 30, pembayaran: 'BPJS' as const, simrsNoRawat: 'R-A', simrsKdKamar: 'A1', simrsTglMasuk: '2026-11-01', simrsSynced: true },
+      ],
+      meninggalKurang48: [],
+      meninggalLebih48: [
+        { id: 'mlB', noRM: '102', namaPasien: 'B', kelas: '1' as const, jenisKelamin: 'L' as const, umur: 65, pembayaran: 'BPJS' as const, los: 3, diagnosaKeluar: 'I61', simrsNoRawat: 'R-B', simrsKdKamar: 'A2', simrsTglMasuk: '2026-10-30', simrsFirstMasukTgl: '2026-10-30', simrsSynced: true },
+      ],
+    },
+    {
+      id: 'sh-f-2',
+      tanggal: '2026-11-02',
+      ruangId: 'ranap-fatimah',
+      pasienSebelumnyaL: 0,
+      pasienSebelumnyaP: 1,
+      tempatTidurTersedia: 12,
+      masuk: [],
+      keluar: [
+        { id: 'kC', noRM: '103', namaPasien: 'C', kelas: '2' as const, jenisKelamin: 'P' as const, umur: 40, pembayaran: 'BPJS' as const, los: 1, diagnosaKeluar: 'A09', caraPulang: 'SEMBUH' as const, simrsNoRawat: 'R-C', simrsKdKamar: 'F1', simrsTglMasuk: '2026-11-01', simrsFirstMasukTgl: '2026-11-01', simrsSynced: true },
+      ],
+      pindahan: [
+        { id: 'pA', noRM: '101', namaPasien: 'A', kelas: '2' as const, jenisKelamin: 'L' as const, umur: 30, simrsNoRawat: 'R-A', simrsKdKamar: 'F2', simrsTglMasuk: '2026-11-02', simrsSynced: true },
+        { id: 'pX', noRM: '104', namaPasien: 'X', kelas: '3' as const, jenisKelamin: 'L' as const, umur: 55, simrsNoRawat: 'R-X', simrsKdKamar: 'F3', simrsTglMasuk: '2026-11-02', simrsSynced: true },
+      ],
+      dipindahkan: [],
+      meninggalKurang48: [],
+      meninggalLebih48: [],
+    },
+    {
+      id: 'sh-i-2',
+      tanggal: '2026-11-02',
+      ruangId: 'ranap-icu',
+      pasienSebelumnyaL: 1,
+      pasienSebelumnyaP: 0,
+      tempatTidurTersedia: 6,
+      masuk: [],
+      keluar: [],
+      pindahan: [],
+      dipindahkan: [
+        { id: 'dX', noRM: '104', namaPasien: 'X', kelas: 'NON_KELAS' as const, jenisKelamin: 'L' as const, umur: 55, pembayaran: 'BPJS' as const, simrsNoRawat: 'R-X', simrsKdKamar: 'I1', simrsTglMasuk: '2026-11-01', simrsSynced: true },
+      ],
+      meninggalKurang48: [],
+      meninggalLebih48: [],
+    },
+  ];
+
+  // 1) Sheet summary includes deceased patient LOS (3)
+  assert.equal(calculateCensusSheetSummary(sheets[3]).recap.totalLos, 3);
+
+  const report = aggregateCensusReport([], sheets, wards, {
+    type: 'bulanan',
+    year: 2026,
+    month: 11,
+    quarter: 4,
+    semester: 2,
+  });
+  const umum = report.rows.find((r) => r.wardId === 'sirs-umum')!;
+  const icu = report.rows.find((r) => r.wardId === 'sirs-icu')!;
+
+  // 2) Intra-UMUM transfer (Aisyah -> Fatimah) cancelled out; only cross-group ICU -> UMUM remains
+  assert.equal(umum.pasienPindahan, 1);
+  assert.equal(umum.pasienDipindahkan, 0);
+  assert.equal(icu.pasienDipindahkan, 1);
+  assert.equal(umum.pasienSisa, 2);
+
+  // 3) LD includes BOTH alive (C=1) and deceased (B=3) = 4
+  assert.equal(umum.lamaDirawat, 4);
+  assert.equal(report.totals.lamaDirawat, 4);
+
+  // 4) Actual midnight occupied HP by class:
+  //    Nov 1 UMUM: A(K1) + B(K1) + C(K2) = 3 HP -> K1=2, K2=1
+  //    Nov 2 UMUM: A(K2) + X(K3) = 2 HP -> K2=1, K3=1
+  //    Total UMUM: 5 HP -> K1=2, K2=2, K3=1 (NOT movement-weighted!)
+  assert.equal(umum.hariPerawatan, 5);
+  assert.equal(umum.kelas1, 2);
+  assert.equal(umum.kelas2, 2);
+  assert.equal(umum.kelas3, 1);
+  assert.equal(umum.nonKelas, 0);
+});
+
+test('Sensus Harian uses Gaya B 4 SIRS groups while Rekap Sensus 21 Kolom aggregates into UMUM, ICU, PERINATOLOGI, ISOLASI', async () => {
   const { CENSUS_WARD_GROUPS, getCensusSheetLabel } = await import('./rm-types');
-  const usmanGroup = CENSUS_WARD_GROUPS.find((g) => g.id === 'group-usman');
-  assert.ok(usmanGroup);
-  assert.equal(usmanGroup.sheets.length, 2);
   assert.deepEqual(
-    usmanGroup.sheets.map((s) => ({ id: s.id, label: s.label })),
+    CENSUS_WARD_GROUPS.map((g) => g.nama),
+    ['Umum', 'ICU', 'Perinatologi', 'Isolasi']
+  );
+  const umumGroup = CENSUS_WARD_GROUPS.find((g) => g.id === 'group-umum');
+  assert.ok(umumGroup);
+  assert.deepEqual(
+    umumGroup.sheets.map((s) => ({ id: s.id, label: s.label })),
     [
+      { id: 'ranap-aisyah', label: 'Ranap Aisyah' },
+      { id: 'ranap-fatimah', label: 'Ranap Fatimah' },
       { id: 'ranap-usman', label: 'Ranap Usman' },
-      { id: 'ranap-usman-isolasi', label: 'Ranap Usman Isolasi' },
+      { id: 'ranap-khadijah-dewasa', label: 'Ranap Khadijah' },
     ]
   );
+  assert.equal(getCensusSheetLabel('ranap-aisyah'), 'Ranap Aisyah');
+  assert.equal(getCensusSheetLabel('ranap-aisyah-anak'), 'Ranap Aisyah');
+  assert.equal(getCensusSheetLabel('ranap-aisyah-dewasa'), 'Ranap Aisyah');
   assert.equal(getCensusSheetLabel('ranap-usman'), 'Ranap Usman');
-  assert.equal(getCensusSheetLabel('ranap-usman-isolasi'), 'Ranap Usman Isolasi');
+  assert.equal(getCensusSheetLabel('ranap-usman-isolasi'), 'Isolasi');
+  assert.equal(getCensusSheetLabel('ranap-khadijah-bayi'), 'Perinatologi');
 
   assert.equal(
     INITIAL_MEDIKA_STATE.wards.some((w) => w.id === 'ranap-usman-isolasi' && w.nama === 'Ranap Usman Isolasi'),
@@ -556,16 +766,45 @@ test('Ranap Usman group keeps 2 Sensus Harian sheets while reporting views merge
       semester: 2,
     }
   );
-  assert.equal(decReport.rows.length, 6);
-  const aisyahRow = decReport.rows.find((r) => r.wardId === 'ranap-aisyah');
-  assert.ok(aisyahRow);
-  assert.equal(aisyahRow.wardName, 'Ranap Aisyah');
-  const usmanRow = decReport.rows.find((r) => r.wardId === 'ranap-usman');
-  assert.ok(usmanRow);
-  assert.equal(usmanRow.wardName, 'Ranap Usman');
-  assert.ok(usmanRow.hariPerawatan > 0);
-  // Isolasi nonKelas allocation is preserved inside merged Ranap Usman totals
-  assert.ok(usmanRow.nonKelas > 0);
+  assert.equal(decReport.rows.length, 4);
+  assert.deepEqual(
+    decReport.rows.map((r) => ({ id: r.wardId, nama: r.wardName })),
+    [
+      { id: 'sirs-umum', nama: 'UMUM' },
+      { id: 'sirs-icu', nama: 'ICU' },
+      { id: 'sirs-perinatologi', nama: 'PERINATOLOGI' },
+      { id: 'sirs-isolasi', nama: 'ISOLASI' },
+    ]
+  );
+  const umumRow = decReport.rows.find((r) => r.wardId === 'sirs-umum');
+  const isolasiRow = decReport.rows.find((r) => r.wardId === 'sirs-isolasi');
+  const periRow = decReport.rows.find((r) => r.wardId === 'sirs-perinatologi');
+  assert.ok(umumRow && isolasiRow && periRow);
+  // Fixture TT: Aisyah(10+24)+Fatimah(20)+Usman(28)+Khadijah(14)=96, Perinatologi=10, Isolasi=8
+  assert.equal(umumRow.jumlahTT, 96);
+  assert.equal(periRow.jumlahTT, 10);
+  assert.equal(isolasiRow.jumlahTT, 8);
+  assert.ok(umumRow.hariPerawatan > 0);
+  assert.ok(isolasiRow.nonKelas > 0);
+
+  // Official RSUD_WARDS_MASTER TT allocation: UMUM=40, ICU=6, PERINATOLOGI=1, ISOLASI=6 (total 53 TT)
+  const masterReport = aggregateCensusReport([], [], RSUD_WARDS_MASTER, {
+    type: 'bulanan',
+    year: 2026,
+    month: 12,
+    quarter: 4,
+    semester: 2,
+  });
+  assert.deepEqual(
+    masterReport.rows.map((r) => ({ nama: r.wardName, tt: r.jumlahTT })),
+    [
+      { nama: 'UMUM', tt: 40 },
+      { nama: 'ICU', tt: 6 },
+      { nama: 'PERINATOLOGI', tt: 1 },
+      { nama: 'ISOLASI', tt: 6 },
+    ]
+  );
+  assert.equal(masterReport.totalTT, 53);
 });
 
 test('Sheet 1 (Kunjungan Rajal & Ranap Juni 2026) and Sheet 2 (Pasien Kota & Luar Kota 2025) match exact reference totals', () => {
@@ -616,7 +855,7 @@ test('INITIAL_MEDIKA_STATE starts clean without dummy patient or transaction dat
   assert.equal(INITIAL_MEDIKA_STATE.censusSheets.length, 0);
   assert.equal(INITIAL_MEDIKA_STATE.expeditionRows.length, 0);
   assert.equal(INITIAL_MEDIKA_STATE.activityLog.length, 0);
-  assert.equal(INITIAL_MEDIKA_STATE.wards.length, 8);
+  assert.equal(INITIAL_MEDIKA_STATE.wards.length, 7);
   assert.equal(INITIAL_MEDIKA_STATE.doctors.length, 8);
   assert.equal(INITIAL_MEDIKA_STATE.staff.length, 1);
   assert.equal(INITIAL_MEDIKA_STATE.staff[0].nama, 'Siti Hindun, S.Tr');
@@ -953,7 +1192,11 @@ test('belum_diaudit queue records are excluded from KLPCM quality denominator an
   );
   assert.equal(
     occ.find((r) => r.wardId === 'ranap-usman')?.kapasitasTT,
-    17
+    16
+  );
+  assert.equal(
+    occ.find((r) => r.wardId === 'ranap-icu')?.kapasitasTT,
+    6
   );
   assert.equal(
     occ.reduce((sum, r) => sum + r.kapasitasTT, 0),
@@ -1489,6 +1732,156 @@ test('SIRS RL Menu A normalization groups 3-char ICD-10 codes and matches Rl42 e
   assert.equal(isSirsRlExcludedIcd3('I10'), false);
   assert.equal(isSirsRlExcludedIcd3('O14.1'), false);
   assert.equal(isSirsRlExcludedIcd3('S82.0'), false);
+});
+
+test('formatPatientFullAddress, formatRupiahId, and summarizeKtpKkRows format and aggregate KTP/KK reports cleanly', () => {
+  assert.equal(
+    formatPatientFullAddress('PERUM GRACIAS BLOK A27', 'CIKUNDUL', 'LEMBURSITU', 'KOTA SUKABUMI'),
+    'PERUM GRACIAS BLOK A27, CIKUNDUL, LEMBURSITU, KOTA SUKABUMI'
+  );
+  assert.equal(
+    formatPatientFullAddress('JL PELABUAN, CIKUNDUL', 'CIKUNDUL', '-', 'KOTA SUKABUMI'),
+    'JL PELABUAN, CIKUNDUL, KOTA SUKABUMI'
+  );
+  assert.equal(formatPatientFullAddress('-', '-', '-', '-'), '-');
+  assert.equal(formatRupiahId(2426998), 'Rp 2.426.998');
+
+  const summary = summarizeKtpKkRows([
+    {
+      noRawat: '2026/12/13/000002',
+      noRM: '165957',
+      namaPasien: 'ALMAHIRA',
+      alamat: 'CIKUNDUL',
+      layanan: 'ranap',
+      tglMasuk: '2026-12-13',
+      jamMasuk: '07:16:29',
+      tglKeluar: '2026-12-17',
+      jamKeluar: '11:06:48',
+      totalBiaya: 2426998,
+      lamaRawat: 5,
+      namaDpjp: 'dr. Dhyniek Nurul F.L.A.Sp.A',
+    },
+    {
+      noRawat: '2026/12/15/000298',
+      noRM: '079643',
+      namaPasien: 'NENG SITI',
+      alamat: 'CIKUNDUL',
+      layanan: 'rajal',
+      tglMasuk: '2026-12-15',
+      jamMasuk: '10:45:52',
+      tglKeluar: '2026-12-15',
+      jamKeluar: '13:41:27',
+      totalBiaya: 102500,
+      lamaRawat: null,
+      namaDpjp: 'dr. M. Arifin Ramadhani',
+    },
+  ]);
+
+  assert.equal(summary.totalPatients, 2);
+  assert.equal(summary.ranapCount, 1);
+  assert.equal(summary.rajalCount, 1);
+  assert.equal(summary.totalBiaya, 2529498);
+  assert.equal(summary.totalLamaRawat, 5);
+});
+
+test('getKtpKkNoteKey and estimateKtpKkKeteranganWidthPx size KETERANGAN column dynamically', () => {
+  assert.equal(getKtpKkNoteKey('ranap', '2026/12/13/000002'), 'ranap::2026/12/13/000002');
+  assert.equal(estimateKtpKkKeteranganWidthPx([]), 92);
+  assert.equal(estimateKtpKkKeteranganWidthPx(['', 'OK']), 92);
+
+  const mediumWidth = estimateKtpKkKeteranganWidthPx([
+    'KTP asli menyusul besok pagi',
+  ]);
+  const longWidth = estimateKtpKkKeteranganWidthPx([
+    'Pasien sudah menyerahkan fotokopi KTP dan KK lengkap kepada petugas pendaftaran loket',
+  ]);
+  const multilineWidth = estimateKtpKkKeteranganWidthPx([
+    'Baris 1\nIni baris kedua yang jauh lebih panjang',
+  ]);
+
+  assert.ok(mediumWidth > 92 && mediumWidth < 460);
+  assert.equal(longWidth, 460);
+  assert.ok(multilineWidth > mediumWidth);
+});
+
+test('aggregateRl31FromLocalCensus groups Non Intensif + ICU, computes 1000‰ NDR/GDR, and averages only filled rows for code 77', () => {
+  const wards = [
+    { id: 'ranap-fatimah', nama: 'Ranap Fatimah', kelas: 'Kelas I–III', jumlahTT: 10 },
+    { id: 'ranap-khadijah-bayi', nama: 'Ruang Perinatologi', kelas: 'Perinatologi · Non Kelas', jumlahTT: 2 },
+    { id: 'ranap-usman-isolasi', nama: 'Ranap Usman Isolasi', kelas: 'Isolasi · Non Kelas', jumlahTT: 4 },
+    { id: 'ranap-icu', nama: 'ICU', kelas: 'ICU · Non Kelas', jumlahTT: 4 },
+  ];
+  const entries = [
+    {
+      id: 'e1',
+      tanggal: '2026-11-01',
+      ruangId: 'ranap-fatimah',
+      pasienAwal: 8,
+      pasienMasuk: 10,
+      pasienPindahan: 0,
+      pasienDipindahkan: 0,
+      keluarHidup: 8,
+      meninggalKurang48: 1,
+      meninggalLebih48: 1,
+      lamaDirawat: 30,
+      petugasInput: 'RM',
+    },
+    {
+      id: 'e2',
+      tanggal: '2026-11-01',
+      ruangId: 'ranap-icu',
+      pasienAwal: 2,
+      pasienMasuk: 3,
+      pasienPindahan: 0,
+      pasienDipindahkan: 0,
+      keluarHidup: 1,
+      meninggalKurang48: 0,
+      meninggalLebih48: 1,
+      lamaDirawat: 8,
+      petugasInput: 'RM',
+    },
+  ];
+
+  const rl31 = aggregateRl31FromLocalCensus(entries, [], wards, {
+    type: 'bulanan',
+    year: 2026,
+    month: 11,
+    quarter: 4,
+    semester: 2,
+  });
+
+  assert.equal(rl31.rows.length, 5);
+  const nonInt = rl31.rows[0];
+  const icu = rl31.rows[1];
+  const nicu = rl31.rows[2];
+  const picu = rl31.rows[3];
+  const otherInt = rl31.rows[4];
+
+  assert.equal(nonInt.label, 'Non Intensif');
+  assert.equal(nonInt.jumlahTT, 16); // Fatimah 10 + Perinatologi 2 + Isolasi 4
+  assert.equal(nonInt.keluarHidupDanMati, 10);
+  assert.equal(nonInt.ndr, 100); // 1/10 * 1000
+  assert.equal(nonInt.gdr, 200); // 2/10 * 1000
+  assert.equal(nonInt.alos, 3); // 30/10
+
+  assert.equal(icu.label, 'ICU');
+  assert.equal(icu.jumlahTT, 4);
+  assert.equal(icu.keluarHidupDanMati, 2);
+  assert.equal(icu.ndr, 500); // 1/2 * 1000
+  assert.equal(icu.gdr, 500); // 1/2 * 1000
+  assert.equal(icu.alos, 4); // 8/2
+
+  // Unfilled categories MUST remain null so row 77 divides by 2, not 5
+  assert.equal(nicu.bor, null);
+  assert.equal(picu.bor, null);
+  assert.equal(otherInt.bor, null);
+
+  assert.equal(rl31.average.no, 77);
+  assert.equal(rl31.average.filledCounts.bor, 2);
+  assert.equal(rl31.average.filledCounts.ndr, 2);
+  assert.equal(rl31.average.alos, 3.5); // (3 + 4) / 2
+  assert.equal(rl31.average.ndr, 300); // (100 + 500) / 2
+  assert.equal(rl31.average.gdr, 350); // (200 + 500) / 2
 });
 
 

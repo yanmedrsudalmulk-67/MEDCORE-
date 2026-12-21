@@ -1,4 +1,5 @@
 import {
+  CENSUS_REPORT_SIRS_GROUPS,
   KLPCM_ELEMENTS_META,
   KLPCM_TUPOKSI_META,
   REPORTING_WARD_GROUPS,
@@ -24,9 +25,17 @@ import {
   type MedicalRecordFile,
   type OutpatientExpeditionRow,
   type RecordStatus,
+  type Rl31AverageRow,
+  type Rl31ReportPayload,
+  type Rl31ServiceCategory,
+  type Rl31ServiceCategoryRow,
   type RmePatientAuditRow,
   type RmeServiceScope,
   type RmeServiceSummary,
+  type SimrsKtpKkPatientRow,
+  type SmfCategoryId,
+  type SmfCensusReportPayload,
+  type SmfCensusRow,
   type TopDiseaseCategory,
   type TopDiseaseRoomSummary,
   type TopDiseaseRow,
@@ -180,10 +189,10 @@ export interface CensusRowMetrics {
 }
 
 /**
- * Standard Indonesian Hospital SHRI daily row calculation:
+ * Standard SIRS Rev. 6 RL 3.2 daily row calculation (SHRI / sensus harian):
  * totalKeluar = keluarHidup + meninggalKurang48 + meninggalLebih48
  * pasienAkhir = pasienAwal + pasienMasuk + pasienPindahan - pasienDipindahkan - totalKeluar
- * hariPerawatan (HP) = pasienAkhir (plus same-day admits/discharges approximated if 0)
+ * hariPerawatan (HP) = pasienAkhir (midnight census occupancy; same-day admit+discharge is added in aggregateCensusReport when a detailed sheet is available)
  */
 export function calculateCensusRowMetrics(entry: DailyCensusEntry): CensusRowMetrics {
   const totalKeluar =
@@ -196,8 +205,6 @@ export function calculateCensusRowMetrics(entry: DailyCensusEntry): CensusRowMet
       entry.pasienDipindahkan -
       totalKeluar
   );
-  // In Indonesian SHRI, Hari Perawatan (HP) for a day equals patients remaining at census midnight
-  // plus any patients admitted and discharged on the same day. Here we use pasienAkhir (min 0).
   const hariPerawatan = pasienAkhir;
   return {
     totalKeluar,
@@ -496,6 +503,7 @@ export interface BasicSectionTotal {
   nonKelas: number;
   umurL: number;
   umurP: number;
+  patientCount: number;
 }
 
 export interface PaymentSectionTotal extends BasicSectionTotal {
@@ -565,6 +573,18 @@ export interface CensusSheetRecapSummary {
     ttTersedia: number;
     ttTerisi: number;
     ttKosong: number;
+    sebelumnyaTotal: number;
+    masukTotal: number;
+    pindahanTotal: number;
+    jumlah123Total: number;
+    keluarHidupTotal: number;
+    dipindahkanTotal: number;
+    meninggalTotal: number;
+    jumlah567Total: number;
+    sisaTotal: number;
+    kamarTersedia: number;
+    kamarTerpakai: number;
+    kamarKosong: number;
   };
 }
 
@@ -575,6 +595,7 @@ function summarizeBasicSection(rows: CensusMasukPatientRow[]): BasicSectionTotal
   let nonKelas = 0;
   let umurL = 0;
   let umurP = 0;
+  let patientCount = 0;
 
   for (const r of rows) {
     if (r.kelas === '1') kelas1 += 1;
@@ -582,11 +603,19 @@ function summarizeBasicSection(rows: CensusMasukPatientRow[]): BasicSectionTotal
     else if (r.kelas === '3') kelas3 += 1;
     else if (r.kelas === 'NON_KELAS') nonKelas += 1;
 
-    if (r.jenisKelamin === 'L' && r.umur !== '') umurL += 1;
-    else if (r.jenisKelamin === 'P' && r.umur !== '') umurP += 1;
+    if (r.jenisKelamin === 'L') umurL += 1;
+    else if (r.jenisKelamin === 'P') umurP += 1;
+
+    if (
+      r.noRM.trim() !== '' ||
+      r.namaPasien.trim() !== '' ||
+      r.jenisKelamin !== ''
+    ) {
+      patientCount += 1;
+    }
   }
 
-  return { kelas1, kelas2, kelas3, nonKelas, umurL, umurP };
+  return { kelas1, kelas2, kelas3, nonKelas, umurL, umurP, patientCount };
 }
 
 function summarizePaymentSection(
@@ -626,6 +655,24 @@ function summarizeKeluarSection(rows: CensusKeluarPatientRow[]): KeluarSectionTo
   return { ...pay, totalLos, sembuh, aps, dirujuk };
 }
 
+function sumDeceasedLos(
+  rows: ReadonlyArray<CensusMeninggalPatientRow>,
+  tanggal: string
+): number {
+  let total = 0;
+  for (const r of rows) {
+    if (r.los !== undefined && r.los !== '') {
+      total += Math.max(0, Number(r.los) || 0);
+    } else if (r.simrsFirstMasukTgl || r.simrsTglMasuk) {
+      total += calculateDaysBetween(
+        r.simrsFirstMasukTgl || r.simrsTglMasuk!,
+        tanggal
+      );
+    }
+  }
+  return total;
+}
+
 /**
  * Computes all 6 section TOTAL rows and the 15-row REKAPITULASI table
  * matching the exact hospital Excel formula sheet.
@@ -639,6 +686,10 @@ export function calculateCensusSheetSummary(
   const dipindahkanTotals = summarizePaymentSection(sheet.dipindahkan);
   const meninggalKurang48Totals = summarizePaymentSection(sheet.meninggalKurang48);
   const meninggalLebih48Totals = summarizePaymentSection(sheet.meninggalLebih48);
+  // Juknis SIRS Rev. 6 RL 3.2 no. 14: Lama Dirawat mencakup pasien keluar hidup dan mati
+  const meninggalLos =
+    sumDeceasedLos(sheet.meninggalKurang48, sheet.tanggal) +
+    sumDeceasedLos(sheet.meninggalLebih48, sheet.tanggal);
 
   const sebelumnyaL = Number(sheet.pasienSebelumnyaL) || 0;
   const sebelumnyaP = Number(sheet.pasienSebelumnyaP) || 0;
@@ -723,6 +774,21 @@ export function calculateCensusSheetSummary(
   const ttTerisi = sisaL + sisaP;
   const ttKosong = ttTersedia - ttTerisi;
 
+  // Simplified official SHRI REKAPITULASI (Rows 1..9 + 10 a/b/c)
+  const sebelumnyaTotal = sebelumnyaL + sebelumnyaP;
+  const masukTotal = masukTotals.patientCount;
+  const pindahanTotal = pindahanTotals.patientCount;
+  const jumlah123Total = sebelumnyaTotal + masukTotal + pindahanTotal;
+  const keluarHidupTotal = keluarTotals.patientCount;
+  const dipindahkanTotal = dipindahkanTotals.patientCount;
+  const meninggalTotal =
+    meninggalKurang48Totals.patientCount + meninggalLebih48Totals.patientCount;
+  const jumlah567Total = keluarHidupTotal + dipindahkanTotal + meninggalTotal;
+  const sisaTotal = Math.max(0, jumlah123Total - jumlah567Total);
+  const kamarTersedia = Math.max(0, ttTersedia);
+  const kamarTerpakai = sisaTotal;
+  const kamarKosong = Math.max(0, kamarTersedia - kamarTerpakai);
+
   return {
     masukTotals,
     keluarTotals,
@@ -739,7 +805,7 @@ export function calculateCensusSheetSummary(
       pindahanP,
       jumlah123L,
       jumlah123P,
-      totalLos: keluarTotals.totalLos,
+      totalLos: keluarTotals.totalLos + meninggalLos,
       keluarHidupL,
       keluarHidupP,
       keluarHidupB,
@@ -776,6 +842,18 @@ export function calculateCensusSheetSummary(
       ttTersedia,
       ttTerisi,
       ttKosong,
+      sebelumnyaTotal,
+      masukTotal,
+      pindahanTotal,
+      jumlah123Total,
+      keluarHidupTotal,
+      dipindahkanTotal,
+      meninggalTotal,
+      jumlah567Total,
+      sisaTotal,
+      kamarTersedia,
+      kamarTerpakai,
+      kamarKosong,
     },
   };
 }
@@ -1053,8 +1131,8 @@ export interface CensusReportIndicators {
   los: number; // days (2 decimals)
   toi: number; // days (2 decimals)
   bto: number; // times per selected period (1 decimal)
-  ndr: number; // % (M>=48h / D * 100, 2 decimals)
-  gdr: number; // % (M_total / D * 100, 2 decimals)
+  ndr: number; // ‰ (M>=48h / D * 1000, 2 decimals per SIRS RL 3.1)
+  gdr: number; // ‰ (M_total / D * 1000, 2 decimals per SIRS RL 3.1)
 }
 
 export interface CensusReportSummary {
@@ -1261,6 +1339,264 @@ function countSameDayAdmitDischarge(sheet: DailyCensusSheet): number {
   return count;
 }
 
+function mapCensusClassToBucket(kelas: string): WardClassBucket | null {
+  const k = kelas.trim().toUpperCase();
+  if (k === 'VIP') return 'vip';
+  if (k === '1') return 'kelas1';
+  if (k === '2') return 'kelas2';
+  if (k === '3') return 'kelas3';
+  if (k === 'NON_KELAS') return 'nonKelas';
+  return null;
+}
+
+function getTransferPatientKey(row: CensusMasukPatientRow): string {
+  const rawat = (row.simrsNoRawat ?? '').trim();
+  if (rawat) return `rawat:${rawat}`;
+  const rm = row.noRM.trim().toLowerCase();
+  if (rm) return `rm:${rm}`;
+  const nama = row.namaPasien.trim().toLowerCase();
+  return nama ? `nm:${nama}` : '';
+}
+
+function countIntraGroupTransfers(
+  periodSheets: ReadonlyArray<DailyCensusSheet>,
+  getGroupId: (wardId: string) => string
+): Map<string, number> {
+  const outByGroup = new Map<
+    string,
+    Array<{ key: string; tanggal: string; isRawat: boolean }>
+  >();
+  const inByGroup = new Map<
+    string,
+    Array<{ key: string; tanggal: string; isRawat: boolean; used: boolean }>
+  >();
+
+  for (const s of periodSheets) {
+    const gid = getGroupId(s.ruangId);
+    for (const r of s.dipindahkan) {
+      const key = getTransferPatientKey(r);
+      if (!key) continue;
+      const list = outByGroup.get(gid) ?? [];
+      list.push({ key, tanggal: s.tanggal, isRawat: key.startsWith('rawat:') });
+      outByGroup.set(gid, list);
+    }
+    for (const r of s.pindahan) {
+      const key = getTransferPatientKey(r);
+      if (!key) continue;
+      const list = inByGroup.get(gid) ?? [];
+      list.push({
+        key,
+        tanggal: s.tanggal,
+        isRawat: key.startsWith('rawat:'),
+        used: false,
+      });
+      inByGroup.set(gid, list);
+    }
+  }
+
+  const cancelCounts = new Map<string, number>();
+  for (const [gid, outs] of outByGroup.entries()) {
+    const ins = inByGroup.get(gid);
+    if (!ins || ins.length === 0) continue;
+    outs.sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+    ins.sort((a, b) => a.tanggal.localeCompare(b.tanggal));
+    let cancelled = 0;
+    for (const d of outs) {
+      const match = ins.find(
+        (p) =>
+          !p.used &&
+          p.key === d.key &&
+          p.tanggal >= d.tanggal &&
+          (d.isRawat || calculateDaysBetween(d.tanggal, p.tanggal) <= 1)
+      );
+      if (match) {
+        match.used = true;
+        cancelled += 1;
+      }
+    }
+    if (cancelled > 0) {
+      cancelCounts.set(gid, cancelled);
+    }
+  }
+  return cancelCounts;
+}
+
+interface TrackedClassStay {
+  masukDate: string;
+  keluarDate: string | null;
+  isDischargedNotTransferred: boolean;
+  bucket: WardClassBucket | null;
+  fromExit: boolean;
+}
+
+function buildActualDailyClassCountsByGroup(
+  allSheets: ReadonlyArray<DailyCensusSheet>,
+  datesByGroup: ReadonlyMap<string, Set<string>>,
+  getGroupId: (wardId: string) => string
+): Map<string, Map<string, Record<WardClassBucket, number>>> {
+  const staysByGroup = new Map<string, Map<string, TrackedClassStay>>();
+  const manualStaysByGroup = new Map<string, TrackedClassStay[]>();
+  const openManualByGroupKey = new Map<string, TrackedClassStay[]>();
+
+  const sortedSheets = [...allSheets].sort((a, b) =>
+    a.tanggal.localeCompare(b.tanggal)
+  );
+
+  const upsertSimrsStay = (
+    gid: string,
+    row: CensusMasukPatientRow,
+    tanggal: string,
+    eventType: 'in' | 'transferOut' | 'exit'
+  ) => {
+    const rawat = (row.simrsNoRawat ?? '').trim();
+    const kamar = (row.simrsKdKamar ?? '').trim();
+    const tglIn =
+      row.simrsTglMasuk && /^\d{4}-\d{2}-\d{2}$/.test(row.simrsTglMasuk)
+        ? row.simrsTglMasuk
+        : tanggal;
+    const key = `rawat:${rawat}|kamar:${kamar}|in:${tglIn}`;
+    const map = staysByGroup.get(gid) ?? new Map<string, TrackedClassStay>();
+    const existing = map.get(key);
+    const bucket = mapCensusClassToBucket(row.kelas);
+
+    if (!existing) {
+      map.set(key, {
+        masukDate: eventType === 'in' ? (tglIn < tanggal ? tglIn : tanggal) : tglIn,
+        keluarDate: eventType === 'in' ? null : tanggal,
+        isDischargedNotTransferred: eventType === 'exit',
+        bucket,
+        fromExit: eventType !== 'in' && bucket !== null,
+      });
+      staysByGroup.set(gid, map);
+      return;
+    }
+
+    if (tglIn < existing.masukDate) existing.masukDate = tglIn;
+    if (eventType === 'in' && tanggal < existing.masukDate) {
+      existing.masukDate = tanggal;
+    }
+    if (eventType !== 'in') {
+      if (existing.keluarDate === null || tanggal < existing.keluarDate) {
+        existing.keluarDate = tanggal;
+      }
+      if (eventType === 'exit') {
+        existing.isDischargedNotTransferred = true;
+      }
+    }
+    if (bucket !== null && (eventType !== 'in' || !existing.fromExit)) {
+      existing.bucket = bucket;
+      if (eventType !== 'in') existing.fromExit = true;
+    }
+  };
+
+  const trackManualStay = (
+    gid: string,
+    wardId: string,
+    row: CensusMasukPatientRow,
+    tanggal: string,
+    eventType: 'in' | 'transferOut' | 'exit'
+  ) => {
+    const rm = row.noRM.trim().toLowerCase();
+    const nama = row.namaPasien.trim().toLowerCase();
+    const baseKey = rm ? `rm:${rm}` : nama ? `nm:${nama}` : '';
+    if (!baseKey) return;
+    const lookupKey = `${gid}::${wardId}::${baseKey}`;
+    const bucket = mapCensusClassToBucket(row.kelas);
+    const list = manualStaysByGroup.get(gid) ?? [];
+
+    if (eventType === 'in') {
+      const stay: TrackedClassStay = {
+        masukDate: tanggal,
+        keluarDate: null,
+        isDischargedNotTransferred: false,
+        bucket,
+        fromExit: false,
+      };
+      list.push(stay);
+      manualStaysByGroup.set(gid, list);
+      const queue = openManualByGroupKey.get(lookupKey) ?? [];
+      queue.push(stay);
+      openManualByGroupKey.set(lookupKey, queue);
+      return;
+    }
+
+    const queue = openManualByGroupKey.get(lookupKey);
+    const matched = queue && queue.length > 0 ? queue.shift() : undefined;
+    if (matched) {
+      matched.keluarDate = tanggal;
+      if (eventType === 'exit') matched.isDischargedNotTransferred = true;
+      if (bucket !== null) {
+        matched.bucket = bucket;
+        matched.fromExit = true;
+      }
+    } else if (eventType === 'exit') {
+      list.push({
+        masukDate: tanggal,
+        keluarDate: tanggal,
+        isDischargedNotTransferred: true,
+        bucket,
+        fromExit: bucket !== null,
+      });
+      manualStaysByGroup.set(gid, list);
+    }
+  };
+
+  for (const s of sortedSheets) {
+    const gid = getGroupId(s.ruangId);
+    const pushRows = (
+      rows: ReadonlyArray<CensusMasukPatientRow>,
+      eventType: 'in' | 'transferOut' | 'exit'
+    ) => {
+      for (const r of rows) {
+        if (r.simrsNoRawat && r.simrsNoRawat.trim()) {
+          upsertSimrsStay(gid, r, s.tanggal, eventType);
+        } else {
+          trackManualStay(gid, s.ruangId, r, s.tanggal, eventType);
+        }
+      }
+    };
+    pushRows(s.masuk, 'in');
+    pushRows(s.pindahan, 'in');
+    pushRows(s.dipindahkan, 'transferOut');
+    pushRows(s.keluar, 'exit');
+    pushRows(s.meninggalKurang48, 'exit');
+    pushRows(s.meninggalLebih48, 'exit');
+  }
+
+  const result = new Map<string, Map<string, Record<WardClassBucket, number>>>();
+  for (const [gid, dates] of datesByGroup.entries()) {
+    const simrsStays = Array.from(staysByGroup.get(gid)?.values() ?? []);
+    const manualStays = manualStaysByGroup.get(gid) ?? [];
+    const allStays = [...simrsStays, ...manualStays];
+    const perDate = new Map<string, Record<WardClassBucket, number>>();
+
+    for (const d of dates) {
+      const counts: Record<WardClassBucket, number> = {
+        vip: 0,
+        kelas1: 0,
+        kelas2: 0,
+        kelas3: 0,
+        nonKelas: 0,
+      };
+      for (const st of allStays) {
+        if (!st.bucket) continue;
+        const occupiesMidnight =
+          st.masukDate <= d && (st.keluarDate === null || st.keluarDate > d);
+        const sameDayDischarge =
+          st.masukDate === d &&
+          st.keluarDate === d &&
+          st.isDischargedNotTransferred;
+        if (occupiesMidnight || sameDayDischarge) {
+          counts[st.bucket] += 1;
+        }
+      }
+      perDate.set(d, counts);
+    }
+    result.set(gid, perDate);
+  }
+  return result;
+}
+
 /**
  * Automatically aggregates DailyCensusEntry and DailyCensusSheet records from Sensus Harian Rawat Inap
  * into the 21-column periodic Laporan Sensus Rawat Inap recap table and hospital efficiency indicators
@@ -1275,18 +1611,36 @@ export function aggregateCensusReport(
   const periodMeta = getCensusReportPeriodMeta(selection);
   const { startDate, endDate, periodDays } = periodMeta;
 
+  const sirsGroupByWardId = new Map<
+    string,
+    (typeof CENSUS_REPORT_SIRS_GROUPS)[number]
+  >();
+  for (const g of CENSUS_REPORT_SIRS_GROUPS) {
+    for (const wid of g.wardIds) {
+      sirsGroupByWardId.set(wid, g);
+    }
+  }
+  const getGroupId = (wardId: string) => sirsGroupByWardId.get(wardId)?.id ?? wardId;
+
   const sheetMap = new Map<string, DailyCensusSheet>();
   const entryMap = new Map<string, DailyCensusEntry>();
   const wardDateSets = new Map<string, Set<string>>();
+  const groupDateSets = new Map<string, Set<string>>();
   const allDatesInPeriod = new Set<string>();
+  const periodSheets: DailyCensusSheet[] = [];
 
   for (const s of sheets) {
     if (s.tanggal < startDate || s.tanggal > endDate) continue;
+    periodSheets.push(s);
     sheetMap.set(`${s.ruangId}::${s.tanggal}`, s);
     allDatesInPeriod.add(s.tanggal);
     const set = wardDateSets.get(s.ruangId) ?? new Set<string>();
     set.add(s.tanggal);
     wardDateSets.set(s.ruangId, set);
+    const gid = getGroupId(s.ruangId);
+    const gSet = groupDateSets.get(gid) ?? new Set<string>();
+    gSet.add(s.tanggal);
+    groupDateSets.set(gid, gSet);
   }
 
   for (const e of entries) {
@@ -1296,13 +1650,31 @@ export function aggregateCensusReport(
     const set = wardDateSets.get(e.ruangId) ?? new Set<string>();
     set.add(e.tanggal);
     wardDateSets.set(e.ruangId, set);
+    const gid = getGroupId(e.ruangId);
+    const gSet = groupDateSets.get(gid) ?? new Set<string>();
+    gSet.add(e.tanggal);
+    groupDateSets.set(gid, gSet);
   }
+
+  const groupDayHpMap = new Map<string, Map<string, number>>();
+  const groupDayWeightsMap = new Map<string, Map<string, Record<WardClassBucket, number>>>();
+  const groupDayEntryOnlyHpMap = new Map<string, Map<string, Record<WardClassBucket, number>>>();
+  const actualClassCountsByGroup = buildActualDailyClassCountsByGroup(
+    sheets,
+    groupDateSets,
+    getGroupId
+  );
+  const intraGroupTransferCancels = countIntraGroupTransfers(
+    periodSheets,
+    getGroupId
+  );
 
   const rawRows: CensusReportWardRow[] = wards.map((ward) => {
     const dates = Array.from(wardDateSets.get(ward.id) ?? []).sort((a, b) =>
       a.localeCompare(b)
     );
     const defaultBucket = getWardDefaultClassBucket(ward.kelas);
+    const gid = getGroupId(ward.id);
 
     let pasienAwal = 0;
     let pasienMasuk = 0;
@@ -1363,19 +1735,33 @@ export function aggregateCensusReport(
           0,
           dayAwal + dayMasuk + dayPindahan - dayDipindahkan - dayTotalKeluar
         );
+        // Standar sensus harian (SHRI / SIRS Rev. 6 RL 3.2):
+        // HP harian = pasien sisa jam 24.00 (daySisa) + pasien masuk & keluar pada hari yang sama (daySameDay)
+        // Menghindari double-counting hari pulang pada pergantian tempat tidur sehingga BOR akurat (tidak >100%)
         dayHp = daySisa + daySameDay;
 
-        classAllocation = allocateHpToClassBuckets(
-          dayHp,
-          {
-            vip: 0,
-            kelas1: summary.recap.kelas1,
-            kelas2: summary.recap.kelas2,
-            kelas3: summary.recap.kelas3,
-            nonKelas: summary.recap.nonKelas,
-          },
-          defaultBucket
-        );
+        const gHp = groupDayHpMap.get(gid) ?? new Map<string, number>();
+        gHp.set(tanggal, (gHp.get(tanggal) ?? 0) + dayHp);
+        groupDayHpMap.set(gid, gHp);
+
+        const gW =
+          groupDayWeightsMap.get(gid) ??
+          new Map<string, Record<WardClassBucket, number>>();
+        const curW = gW.get(tanggal) ?? {
+          vip: 0,
+          kelas1: 0,
+          kelas2: 0,
+          kelas3: 0,
+          nonKelas: 0,
+        };
+        curW.kelas1 += summary.recap.kelas1;
+        curW.kelas2 += summary.recap.kelas2;
+        curW.kelas3 += summary.recap.kelas3;
+        curW.nonKelas += summary.recap.nonKelas;
+        gW.set(tanggal, curW);
+        groupDayWeightsMap.set(gid, gW);
+
+        classAllocation = { vip: 0, kelas1: 0, kelas2: 0, kelas3: 0, nonKelas: 0 };
       } else if (entry) {
         const metrics = calculateCensusRowMetrics(entry);
         dayAwal = Math.max(0, entry.pasienAwal);
@@ -1399,6 +1785,23 @@ export function aggregateCensusReport(
           { vip: 0, kelas1: 0, kelas2: 0, kelas3: 0, nonKelas: 0 },
           defaultBucket
         );
+        const gE =
+          groupDayEntryOnlyHpMap.get(gid) ??
+          new Map<string, Record<WardClassBucket, number>>();
+        const curE = gE.get(tanggal) ?? {
+          vip: 0,
+          kelas1: 0,
+          kelas2: 0,
+          kelas3: 0,
+          nonKelas: 0,
+        };
+        curE.vip += classAllocation.vip;
+        curE.kelas1 += classAllocation.kelas1;
+        curE.kelas2 += classAllocation.kelas2;
+        curE.kelas3 += classAllocation.kelas3;
+        curE.nonKelas += classAllocation.nonKelas;
+        gE.set(tanggal, curE);
+        groupDayEntryOnlyHpMap.set(gid, gE);
       } else {
         classAllocation = { vip: 0, kelas1: 0, kelas2: 0, kelas3: 0, nonKelas: 0 };
       }
@@ -1460,17 +1863,22 @@ export function aggregateCensusReport(
     };
   });
 
+  // Group raw ward rows into official SIRS Online RL 3.2 service categories:
+  // 1. UMUM (Aisyah, Fatimah, Usman Non-Isolasi, Khadijah)
+  // 2. ICU (ICU, HCU & PICU)
+  // 3. PERINATOLOGI
+  // 4. ISOLASI
   const mergedRowsMap = new Map<string, CensusReportWardRow>();
   for (const r of rawRows) {
-    const group = REPORTING_WARD_GROUPS[r.wardId];
-    const targetId = group?.id ?? r.wardId;
+    const sirsGroup = sirsGroupByWardId.get(r.wardId);
+    const targetId = sirsGroup?.id ?? r.wardId;
     const existing = mergedRowsMap.get(targetId);
     if (!existing) {
       mergedRowsMap.set(targetId, {
         ...r,
         wardId: targetId,
-        wardName: group?.nama ?? r.wardName,
-        wardKelas: group?.kelas ?? r.wardKelas,
+        wardName: sirsGroup?.nama ?? r.wardName,
+        wardKelas: sirsGroup?.kelas ?? r.wardKelas,
       });
     } else {
       existing.jumlahTT += r.jumlahTT;
@@ -1497,7 +1905,101 @@ export function aggregateCensusReport(
       existing.pasienSisa += r.pasienSisa;
     }
   }
-  const rows: CensusReportWardRow[] = Array.from(mergedRowsMap.values());
+
+  // Apply Juknis RL 3.2 no. 7–8 (exclude intra-group transfers within the same service category)
+  // and Juknis RL 3.2 no. 16 (allocate daily HP from actual occupied class at midnight 24.00 + same-day discharges)
+  for (const [gid, row] of mergedRowsMap.entries()) {
+    const cancel = Math.min(
+      row.pasienPindahan,
+      row.pasienDipindahkan,
+      intraGroupTransferCancels.get(gid) ?? 0
+    );
+    row.pasienPindahan -= cancel;
+    row.pasienDipindahkan -= cancel;
+
+    const gHpByDate = groupDayHpMap.get(gid);
+    if (!gHpByDate || gHpByDate.size === 0) continue;
+
+    const defaultBucket = getWardDefaultClassBucket(row.wardKelas);
+    const actualByDate = actualClassCountsByGroup.get(gid);
+    const weightsByDate = groupDayWeightsMap.get(gid);
+    const entryOnlyByDate = groupDayEntryOnlyHpMap.get(gid);
+
+    const totalsClass: Record<WardClassBucket, number> = {
+      vip: 0,
+      kelas1: 0,
+      kelas2: 0,
+      kelas3: 0,
+      nonKelas: 0,
+    };
+
+    const classKeys: WardClassBucket[] = ['vip', 'kelas1', 'kelas2', 'kelas3', 'nonKelas'];
+    for (const [tanggal, dayHp] of gHpByDate.entries()) {
+      const tracked = actualByDate?.get(tanggal) ?? {
+        vip: 0,
+        kelas1: 0,
+        kelas2: 0,
+        kelas3: 0,
+        nonKelas: 0,
+      };
+      const trackedTotal = classKeys.reduce((s, k) => s + tracked[k], 0);
+      const weights = weightsByDate?.get(tanggal) ?? {
+        vip: 0,
+        kelas1: 0,
+        kelas2: 0,
+        kelas3: 0,
+        nonKelas: 0,
+      };
+      const hasWeights = classKeys.some((k) => weights[k] > 0);
+
+      let resolved: Record<WardClassBucket, number>;
+      if (dayHp <= 0) {
+        resolved = { vip: 0, kelas1: 0, kelas2: 0, kelas3: 0, nonKelas: 0 };
+      } else if (trackedTotal === dayHp) {
+        resolved = tracked;
+      } else if (trackedTotal === 0) {
+        resolved = allocateHpToClassBuckets(dayHp, weights, defaultBucket);
+      } else if (trackedTotal < dayHp) {
+        const rem = allocateHpToClassBuckets(
+          dayHp - trackedTotal,
+          hasWeights ? weights : tracked,
+          defaultBucket
+        );
+        resolved = {
+          vip: tracked.vip + rem.vip,
+          kelas1: tracked.kelas1 + rem.kelas1,
+          kelas2: tracked.kelas2 + rem.kelas2,
+          kelas3: tracked.kelas3 + rem.kelas3,
+          nonKelas: tracked.nonKelas + rem.nonKelas,
+        };
+      } else {
+        resolved = allocateHpToClassBuckets(dayHp, tracked, defaultBucket);
+      }
+
+      const entryAdd = entryOnlyByDate?.get(tanggal);
+      for (const k of classKeys) {
+        totalsClass[k] += resolved[k] + (entryAdd?.[k] ?? 0);
+      }
+    }
+
+    row.kelasVip = totalsClass.vip;
+    row.kelas1 = totalsClass.kelas1;
+    row.kelas2 = totalsClass.kelas2;
+    row.kelas3 = totalsClass.kelas3;
+    row.nonKelas = totalsClass.nonKelas;
+  }
+  const orderedIds = CENSUS_REPORT_SIRS_GROUPS.map((g) => g.id);
+  const rows: CensusReportWardRow[] = [];
+  for (const id of orderedIds) {
+    const found = mergedRowsMap.get(id);
+    if (found) {
+      rows.push(found);
+      mergedRowsMap.delete(id);
+    }
+  }
+  for (const remaining of mergedRowsMap.values()) {
+    rows.push(remaining);
+  }
 
   const totals: CensusReportTotals = {
     pasienAwal: rows.reduce((s, r) => s + r.pasienAwal, 0),
@@ -1535,8 +2037,8 @@ export function aggregateCensusReport(
     los: d > 0 ? round2(ld / d) : 0,
     toi: d > 0 ? round2(Math.max(0, (totalTT * periodDays - hp) / d)) : 0,
     bto: totalTT > 0 ? round1(d / totalTT) : 0,
-    ndr: d > 0 ? round2((m48 / d) * 100) : 0,
-    gdr: d > 0 ? round2((mTotal / d) * 100) : 0,
+    ndr: d > 0 ? round2((m48 / d) * 1000) : 0,
+    gdr: d > 0 ? round2((mTotal / d) * 1000) : 0,
   };
 
   return {
@@ -1546,6 +2048,417 @@ export function aggregateCensusReport(
     totalTT,
     recordedDatesCount: allDatesInPeriod.size,
     indicators,
+  };
+}
+
+export const RL31_SERVICE_CATEGORY_DEFS: ReadonlyArray<{
+  no: number;
+  category: Rl31ServiceCategory;
+  label: string;
+  description: string;
+}> = [
+  {
+    no: 1,
+    category: 'non_intensif',
+    label: 'Non Intensif',
+    description:
+      'Umum, Penyakit Dalam, Anak, Obstetri, Ginekologi, Bedah, Isolasi, Perinatologi, dan lain-lain',
+  },
+  {
+    no: 2,
+    category: 'icu',
+    label: 'ICU',
+    description: 'Intensive Care Unit (dengan & tanpa ventilator)',
+  },
+  {
+    no: 3,
+    category: 'nicu',
+    label: 'NICU',
+    description: 'Neonatal Intensive Care Unit',
+  },
+  {
+    no: 4,
+    category: 'picu',
+    label: 'PICU',
+    description: 'Pediatric Intensive Care Unit',
+  },
+  {
+    no: 5,
+    category: 'intensif_lainnya',
+    label: 'Intensif lainnya',
+    description: 'HCU, ICCU/ICVCU, dan RICU',
+  },
+];
+
+export interface Rl31CategoryRawStats {
+  jumlahTT: number;
+  hariPerawatan: number;
+  lamaDirawat: number;
+  keluarHidup: number;
+  matiKurang48: number;
+  matiLebih48: number;
+  pasienAwal: number;
+  pasienMasuk: number;
+  pasienPindahan: number;
+  pasienDipindahkan: number;
+  pasienSisa: number;
+  masukKeluarHariSama: number;
+  includedRooms?: string[];
+}
+
+/**
+ * Computes official SIRS Rev. 6 RL 3.1 service indicator metrics for one service category row.
+ * NDR and GDR follow the official RL 3.1 formula × 1000‰ (ideal < 25‰ and ≤ 45‰).
+ * Unfilled categories (no activity in period) keep indicator fields as `null` so row 77 average
+ * divides only by filled indicators per RL 3.1 guidance.
+ */
+export function buildRl31RowFromAccumulators(
+  def: (typeof RL31_SERVICE_CATEGORY_DEFS)[number],
+  stats: Rl31CategoryRawStats,
+  periodDays: number
+): Rl31ServiceCategoryRow {
+  const tt = Math.max(0, Math.round(stats.jumlahTT));
+  const hp = Math.max(0, Math.round(stats.hariPerawatan));
+  const ld = Math.max(0, Math.round(stats.lamaDirawat));
+  const keluarHidup = Math.max(0, Math.round(stats.keluarHidup));
+  const matiKurang48 = Math.max(0, Math.round(stats.matiKurang48));
+  const matiLebih48 = Math.max(0, Math.round(stats.matiLebih48));
+  const pasienMati = matiKurang48 + matiLebih48;
+  const keluarHidupDanMati = keluarHidup + pasienMati;
+
+  const hasActivity =
+    hp > 0 ||
+    keluarHidupDanMati > 0 ||
+    stats.pasienAwal > 0 ||
+    stats.pasienMasuk > 0 ||
+    stats.pasienPindahan > 0;
+
+  const bor =
+    hasActivity && tt > 0 && periodDays > 0
+      ? round1((hp / (tt * periodDays)) * 100)
+      : null;
+  const alos =
+    hasActivity && keluarHidupDanMati > 0
+      ? round2(ld / keluarHidupDanMati)
+      : null;
+  const bto =
+    hasActivity && tt > 0 ? round1(keluarHidupDanMati / tt) : null;
+  const toi =
+    hasActivity && keluarHidupDanMati > 0 && tt > 0
+      ? round2(Math.max(0, (tt * periodDays - hp) / keluarHidupDanMati))
+      : null;
+  const ndr =
+    hasActivity && keluarHidupDanMati > 0
+      ? round2((matiLebih48 / keluarHidupDanMati) * 1000)
+      : null;
+  const gdr =
+    hasActivity && keluarHidupDanMati > 0
+      ? round2((pasienMati / keluarHidupDanMati) * 1000)
+      : null;
+
+  return {
+    no: def.no,
+    category: def.category,
+    label: def.label,
+    description: def.description,
+    jumlahTT: tt,
+    hariPerawatan: hp,
+    lamaDirawat: ld,
+    keluarHidup,
+    matiKurang48,
+    matiLebih48,
+    pasienMati,
+    keluarHidupDanMati,
+    pasienAwal: Math.max(0, Math.round(stats.pasienAwal)),
+    pasienMasuk: Math.max(0, Math.round(stats.pasienMasuk)),
+    pasienPindahan: Math.max(0, Math.round(stats.pasienPindahan)),
+    pasienDipindahkan: Math.max(0, Math.round(stats.pasienDipindahkan)),
+    pasienSisa: Math.max(0, Math.round(stats.pasienSisa)),
+    masukKeluarHariSama: Math.max(0, Math.round(stats.masukKeluarHariSama)),
+    bor,
+    alos,
+    bto,
+    toi,
+    ndr,
+    gdr,
+    includedRooms: stats.includedRooms,
+  };
+}
+
+/**
+ * Computes RL 3.1 row 77 ("Rata-rata"):
+ * Sum of filled indicator values divided by count of filled indicators, per indicator column.
+ */
+export function computeRl31AverageRow(
+  rows: ReadonlyArray<Rl31ServiceCategoryRow>
+): Rl31AverageRow {
+  const avgFor = (
+    selector: (r: Rl31ServiceCategoryRow) => number | null,
+    rounder: (n: number) => number
+  ): { value: number | null; count: number } => {
+    const filled: number[] = [];
+    for (const r of rows) {
+      const v = selector(r);
+      if (v !== null && Number.isFinite(v)) {
+        filled.push(v);
+      }
+    }
+    if (filled.length === 0) return { value: null, count: 0 };
+    const total = filled.reduce((s, n) => s + n, 0);
+    return { value: rounder(total / filled.length), count: filled.length };
+  };
+
+  const bor = avgFor((r) => r.bor, round1);
+  const alos = avgFor((r) => r.alos, round2);
+  const bto = avgFor((r) => r.bto, round1);
+  const toi = avgFor((r) => r.toi, round2);
+  const ndr = avgFor((r) => r.ndr, round2);
+  const gdr = avgFor((r) => r.gdr, round2);
+
+  return {
+    no: 77,
+    label: 'Rata-rata',
+    bor: bor.value,
+    alos: alos.value,
+    bto: bto.value,
+    toi: toi.value,
+    ndr: ndr.value,
+    gdr: gdr.value,
+    filledCounts: {
+      bor: bor.count,
+      alos: alos.count,
+      bto: bto.count,
+      toi: toi.count,
+      ndr: ndr.count,
+      gdr: gdr.count,
+    },
+  };
+}
+
+/**
+ * Maps a local WardMaster / CensusReportWardRow into its RL 3.1 service category
+ * for offline fallback before a SIMRS Option B bangsal-level cache exists.
+ */
+export function mapLocalWardToRl31Category(
+  wardId: string,
+  wardName: string,
+  wardKelas?: string
+): Rl31ServiceCategory {
+  if (
+    wardId === 'sirs-umum' ||
+    wardId === 'sirs-perinatologi' ||
+    wardId === 'sirs-isolasi'
+  ) {
+    return 'non_intensif';
+  }
+  if (wardId === 'sirs-icu') {
+    return 'icu';
+  }
+  const upperName = wardName.toUpperCase();
+  const upperId = wardId.toUpperCase();
+  const upperKelas = (wardKelas ?? '').toUpperCase();
+  if (/\bNICU\b/.test(upperName) || /\bNICU\b/.test(upperId)) {
+    return 'nicu';
+  }
+  if (
+    /\bPICU\b/.test(upperName) &&
+    !/\bICU\b/.test(upperName.replace(/\bPICU\b/g, ''))
+  ) {
+    return 'picu';
+  }
+  if (
+    (/\b(HCU|ICCU|ICVCU|RICU)\b/.test(upperName) ||
+      /\b(HCU|ICCU|ICVCU|RICU)\b/.test(upperId)) &&
+    !upperId.includes('USMAN')
+  ) {
+    return 'intensif_lainnya';
+  }
+  if (
+    wardId === 'ranap-icu' ||
+    /\bICU\b/.test(upperName) ||
+    upperKelas === 'INTENSIF'
+  ) {
+    return 'icu';
+  }
+  return 'non_intensif';
+}
+
+/**
+ * Local fallback aggregation for RL 3.1 directly from stored DailyCensusSheet / DailyCensusEntry
+ * when SIMRS is offline and no per-bangsal Option B cache snapshot exists yet.
+ */
+export function aggregateRl31FromLocalCensus(
+  entries: DailyCensusEntry[],
+  sheets: DailyCensusSheet[],
+  wards: WardMaster[],
+  selection: CensusReportPeriodSelection
+): Rl31ReportPayload {
+  const base = aggregateCensusReport(entries, sheets, wards, selection);
+  const buckets = new Map<Rl31ServiceCategory, Rl31CategoryRawStats>();
+  for (const def of RL31_SERVICE_CATEGORY_DEFS) {
+    buckets.set(def.category, {
+      jumlahTT: 0,
+      hariPerawatan: 0,
+      lamaDirawat: 0,
+      keluarHidup: 0,
+      matiKurang48: 0,
+      matiLebih48: 0,
+      pasienAwal: 0,
+      pasienMasuk: 0,
+      pasienPindahan: 0,
+      pasienDipindahkan: 0,
+      pasienSisa: 0,
+      masukKeluarHariSama: 0,
+      includedRooms: [],
+    });
+  }
+
+  for (const row of base.rows) {
+    const cat = mapLocalWardToRl31Category(row.wardId, row.wardName, row.wardKelas);
+    const acc = buckets.get(cat)!;
+    acc.jumlahTT += row.jumlahTT;
+    acc.hariPerawatan += row.hariPerawatan;
+    acc.lamaDirawat += row.lamaDirawat;
+    acc.keluarHidup += row.pasienKeluarHidup;
+    acc.matiKurang48 += row.matiKurang48L + row.matiKurang48P;
+    acc.matiLebih48 += row.matiLebih48L + row.matiLebih48P;
+    acc.pasienAwal += row.pasienAwal;
+    acc.pasienMasuk += row.pasienMasuk;
+    acc.pasienPindahan += row.pasienPindahan;
+    acc.pasienDipindahkan += row.pasienDipindahkan;
+    acc.pasienSisa += row.pasienSisa;
+    acc.masukKeluarHariSama += row.masukKeluarHariSama;
+    acc.includedRooms?.push(`${row.wardName} (${row.jumlahTT} TT)`);
+  }
+
+  const rows = RL31_SERVICE_CATEGORY_DEFS.map((def) =>
+    buildRl31RowFromAccumulators(
+      def,
+      buckets.get(def.category)!,
+      base.periodMeta.periodDays
+    )
+  );
+  const average = computeRl31AverageRow(rows);
+
+  return {
+    startDate: base.periodMeta.startDate,
+    endDate: base.periodMeta.endDate,
+    periodDays: base.periodMeta.periodDays,
+    periodLabel: base.periodMeta.label,
+    bannerLabel: base.periodMeta.bannerLabel,
+    source: 'local',
+    offline: true,
+    fromCache: false,
+    generatedAt: new Date().toISOString(),
+    recordedDatesCount: base.recordedDatesCount,
+    totalTT: base.totalTT,
+    rows,
+    average,
+  };
+}
+
+export const SMF_CATEGORY_DEFS: ReadonlyArray<{
+  no: number;
+  smfId: SmfCategoryId;
+  label: string;
+}> = [
+  { no: 1, smfId: 'penyakit_dalam', label: 'Penyakit Dalam' },
+  { no: 2, smfId: 'bedah', label: 'Bedah' },
+  { no: 3, smfId: 'saraf', label: 'Saraf' },
+  { no: 4, smfId: 'anak', label: 'Anak' },
+  { no: 5, smfId: 'obgyn', label: 'Obgyn' },
+  { no: 6, smfId: 'umum_lainnya', label: 'Umum / Belum Ada DPJP' },
+];
+
+export interface SmfCategoryRawStats {
+  doctors: string[];
+  pasienAwal: number;
+  pasienMasuk: number;
+  keluarHidup: number;
+  matiKurang48: number;
+  matiLebih48: number;
+  hariPerawatan: number;
+  lamaDirawat: number;
+  masukKeluarHariSama: number;
+  pasienSisa: number;
+}
+
+export function buildSmfRowFromAccumulators(
+  def: (typeof SMF_CATEGORY_DEFS)[number],
+  stats: SmfCategoryRawStats
+): SmfCensusRow {
+  const keluarHidup = Math.max(0, Math.round(stats.keluarHidup));
+  const matiKurang48 = Math.max(0, Math.round(stats.matiKurang48));
+  const matiLebih48 = Math.max(0, Math.round(stats.matiLebih48));
+  const pasienMati = matiKurang48 + matiLebih48;
+  const keluarHidupDanMati = keluarHidup + pasienMati;
+  const lamaDirawat = Math.max(0, Math.round(stats.lamaDirawat));
+
+  return {
+    no: def.no,
+    smfId: def.smfId,
+    label: def.label,
+    doctors: stats.doctors,
+    pasienAwal: Math.max(0, Math.round(stats.pasienAwal)),
+    pasienMasuk: Math.max(0, Math.round(stats.pasienMasuk)),
+    keluarHidup,
+    matiKurang48,
+    matiLebih48,
+    pasienMati,
+    keluarHidupDanMati,
+    hariPerawatan: Math.max(0, Math.round(stats.hariPerawatan)),
+    lamaDirawat,
+    masukKeluarHariSama: Math.max(0, Math.round(stats.masukKeluarHariSama)),
+    pasienSisa: Math.max(0, Math.round(stats.pasienSisa)),
+    alos: keluarHidupDanMati > 0 ? round2(lamaDirawat / keluarHidupDanMati) : null,
+    ndr:
+      keluarHidupDanMati > 0
+        ? round2((matiLebih48 / keluarHidupDanMati) * 1000)
+        : null,
+    gdr:
+      keluarHidupDanMati > 0
+        ? round2((pasienMati / keluarHidupDanMati) * 1000)
+        : null,
+  };
+}
+
+export function finalizeSmfReportTotals(
+  rows: ReadonlyArray<SmfCensusRow>
+): SmfCensusReportPayload['totals'] {
+  const pasienAwal = rows.reduce((s, r) => s + r.pasienAwal, 0);
+  const pasienMasuk = rows.reduce((s, r) => s + r.pasienMasuk, 0);
+  const keluarHidup = rows.reduce((s, r) => s + r.keluarHidup, 0);
+  const matiKurang48 = rows.reduce((s, r) => s + r.matiKurang48, 0);
+  const matiLebih48 = rows.reduce((s, r) => s + r.matiLebih48, 0);
+  const pasienMati = rows.reduce((s, r) => s + r.pasienMati, 0);
+  const keluarHidupDanMati = rows.reduce((s, r) => s + r.keluarHidupDanMati, 0);
+  const hariPerawatan = rows.reduce((s, r) => s + r.hariPerawatan, 0);
+  const lamaDirawat = rows.reduce((s, r) => s + r.lamaDirawat, 0);
+  const masukKeluarHariSama = rows.reduce((s, r) => s + r.masukKeluarHariSama, 0);
+  const pasienSisa = rows.reduce((s, r) => s + r.pasienSisa, 0);
+
+  return {
+    pasienAwal,
+    pasienMasuk,
+    keluarHidup,
+    matiKurang48,
+    matiLebih48,
+    pasienMati,
+    keluarHidupDanMati,
+    hariPerawatan,
+    lamaDirawat,
+    masukKeluarHariSama,
+    pasienSisa,
+    alos:
+      keluarHidupDanMati > 0 ? round2(lamaDirawat / keluarHidupDanMati) : null,
+    ndr:
+      keluarHidupDanMati > 0
+        ? round2((matiLebih48 / keluarHidupDanMati) * 1000)
+        : null,
+    gdr:
+      keluarHidupDanMati > 0
+        ? round2((pasienMati / keluarHidupDanMati) * 1000)
+        : null,
   };
 }
 
@@ -2450,6 +3363,15 @@ export interface WardOccupancyRow {
   tanggalData: string | null;
 }
 
+export interface LiveBedOccupancyPayload {
+  rows: WardOccupancyRow[];
+  totalTerisi: number;
+  totalTT: number;
+  kamarStatusIsiTotal?: number;
+  syncedAt: string;
+  source: 'simrs';
+}
+
 export function calculateWardOccupancySnapshot(
   censusSheets: DailyCensusSheet[],
   wards: WardMaster[],
@@ -2990,6 +3912,129 @@ export function isSirsRlExcludedIcd3(rawCode: string): boolean {
     first === 'Y' ||
     first === 'Z'
   );
+}
+
+/**
+ * Formats patient street address cleanly alongside kelurahan/kecamatan/kabupaten without placeholders or duplicate segments.
+ */
+export function formatPatientFullAddress(
+  alamat?: string | null,
+  kelurahan?: string | null,
+  kecamatan?: string | null,
+  kabupaten?: string | null
+): string {
+  const base = String(alamat ?? '').trim().replace(/,+$/, '').trim();
+  const segments: string[] = [];
+  if (base && base !== '-' && base !== '--') {
+    segments.push(base);
+  }
+  const upperBase = base.toUpperCase();
+  for (const partRaw of [kelurahan, kecamatan, kabupaten]) {
+    const part = String(partRaw ?? '').trim();
+    if (!part || part === '-' || part === '--') continue;
+    const upperPart = part.toUpperCase();
+    if (upperPart === 'LAINNYA') continue;
+    if (upperBase && upperBase.includes(upperPart)) continue;
+    if (segments.some((s) => s.toUpperCase() === upperPart)) continue;
+    segments.push(part);
+  }
+  return segments.length > 0 ? segments.join(', ') : '-';
+}
+
+/**
+ * Formats numeric Rupiah totals using Indonesian dot thousands separators (`Rp 2.426.998`).
+ */
+export function formatRupiahId(amount: number): string {
+  const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
+  return `Rp ${safe.toLocaleString('id-ID')}`;
+}
+
+export interface KtpKkRowsSummary {
+  totalPatients: number;
+  ranapCount: number;
+  rajalCount: number;
+  totalBiaya: number;
+  totalLamaRawat: number;
+}
+
+export function summarizeKtpKkRows(
+  rows: ReadonlyArray<SimrsKtpKkPatientRow>
+): KtpKkRowsSummary {
+  let ranapCount = 0;
+  let rajalCount = 0;
+  let totalBiaya = 0;
+  let totalLamaRawat = 0;
+  for (const row of rows) {
+    if (row.layanan === 'ranap') ranapCount += 1;
+    else rajalCount += 1;
+    totalBiaya += Number(row.totalBiaya) || 0;
+    if (row.layanan === 'ranap' && row.lamaRawat !== null && row.lamaRawat > 0) {
+      totalLamaRawat += row.lamaRawat;
+    }
+  }
+  return {
+    totalPatients: rows.length,
+    ranapCount,
+    rajalCount,
+    totalBiaya,
+    totalLamaRawat,
+  };
+}
+
+/**
+ * Returns the canonical persistence key for a manual KTP/KK Keterangan note.
+ */
+export function getKtpKkNoteKey(
+  layanan: 'ranap' | 'rajal',
+  noRawat: string
+): string {
+  return `${layanan}::${noRawat}`;
+}
+
+function estimateSingleLineWidthPx(line: string): number {
+  let width = 0;
+  for (const ch of line) {
+    if (ch === ' ') {
+      width += 3.4;
+    } else if (/[ilI1.,:;'!|`]/.test(ch)) {
+      width += 3.7;
+    } else if (/[fjrt()\[\]{}\/\\-]/.test(ch)) {
+      width += 4.5;
+    } else if (/[WMGOQ@%&#]/.test(ch)) {
+      width += 8.6;
+    } else if (/[A-Z]/.test(ch)) {
+      width += 7.3;
+    } else if (/[wm]/.test(ch)) {
+      width += 8.2;
+    } else {
+      width += 6.2;
+    }
+  }
+  return width;
+}
+
+/**
+ * Estimates the KETERANGAN column width in px based on the longest line among visible notes.
+ * Clamped to `[minPx, maxPx]` so empty tables stay compact and very long notes wrap cleanly.
+ */
+export function estimateKtpKkKeteranganWidthPx(
+  values: ReadonlyArray<string>,
+  options?: { minPx?: number; maxPx?: number }
+): number {
+  const minPx = options?.minPx ?? 92;
+  const maxPx = options?.maxPx ?? 460;
+  let maxLinePx = 0;
+  for (const raw of values) {
+    if (!raw) continue;
+    const lines = raw.split(/\r?\n/);
+    for (const line of lines) {
+      const est = estimateSingleLineWidthPx(line);
+      if (est > maxLinePx) maxLinePx = est;
+    }
+  }
+  if (maxLinePx <= 0) return minPx;
+  const padded = Math.ceil(maxLinePx + 26);
+  return Math.min(maxPx, Math.max(minPx, padded));
 }
 
 

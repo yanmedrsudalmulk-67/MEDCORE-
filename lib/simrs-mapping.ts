@@ -8,12 +8,15 @@ import {
   type CensusKeluarPatientRow,
   type CensusMasukPatientRow,
   type CensusMeninggalPatientRow,
+  type DailyCensusEntry,
   type DailyCensusSheet,
   type DoctorMaster,
   type HospitalVisitReportsData,
   type MedicalRecordFile,
   type OutpatientExpeditionRow,
   type OutpatientPoli,
+  type Rl31ServiceCategory,
+  type SmfCategoryId,
   type VisitReportCountsRow,
 } from './rm-types';
 
@@ -132,7 +135,6 @@ const USMAN_REGULAR_CODES = new Set([
   'B0100',
   'B0101',
   'B0102',
-  'B0103',
   'B0104',
   'B0105',
   'B0106',
@@ -155,6 +157,7 @@ const ICU_CODES = new Set([
   'B0043',
   'B0095',
   'B0094',
+  'B0103', // USMAN 6 (HCU) -> routed to ICU group (ICU + HCU + PICU = 6 TT)
 ]);
 
 export const TRACKED_INPATIENT_BANGSAL_CODES: string[] = [
@@ -209,8 +212,20 @@ export function mapSimrsBangsalToSheetId(
     return 'ranap-khadijah-bayi';
   }
   if (
+    ICU_CODES.has(kd) ||
+    nm === 'ICU' ||
+    nm === 'ICU DENGAN VENTILATOR' ||
+    nm === 'ICU TANPA VENTILATOR' ||
+    nm === 'KHALID BIN WALID I (ICU)' ||
+    nm === 'HCU TANPA VENTILATOR' ||
+    nm === 'PICU DENGAN VENTILATOR' ||
+    /^USMAN\s+6\s*\(HCU\)$/.test(nm)
+  ) {
+    return 'ranap-icu';
+  }
+  if (
     USMAN_REGULAR_CODES.has(kd) ||
-    /^USMAN\s+([1-9]|10|11)(\s*\(HCU\))?$/.test(nm)
+    /^USMAN\s+([1-5]|[7-9]|10|11)$/.test(nm)
   ) {
     return 'ranap-usman';
   }
@@ -220,18 +235,121 @@ export function mapSimrsBangsalToSheetId(
   ) {
     return 'ranap-usman-isolasi';
   }
-  if (
-    ICU_CODES.has(kd) ||
-    nm === 'ICU' ||
-    nm === 'ICU DENGAN VENTILATOR' ||
-    nm === 'ICU TANPA VENTILATOR' ||
-    nm === 'KHALID BIN WALID I (ICU)' ||
-    nm === 'HCU TANPA VENTILATOR' ||
-    nm === 'PICU DENGAN VENTILATOR'
-  ) {
-    return 'ranap-icu';
-  }
   return null;
+}
+
+const RL31_ICU_ONLY_CODES = new Set(['B0067', 'B0092', 'B0093', 'B0043']);
+const RL31_PICU_CODES = new Set(['B0094']);
+const RL31_INTENSIF_LAINNYA_CODES = new Set(['B0095', 'B0103']);
+
+/**
+ * Maps SIMRS Khanza `kd_bangsal` / `nm_bangsal` into official SIRS Rev. 6 RL 3.1 service categories (Option B):
+ * 1. Non Intensif: Aisyah, Fatimah, Khadijah, Perinatologi, Usman Non-HCU & Isolasi
+ * 2. ICU: ICU, ICU Dengan/Tanpa Ventilator, Khalid Bin Walid I (ICU)
+ * 3. NICU: NICU (if configured in SIMRS)
+ * 4. PICU: B0094 (PICU Dengan Ventilator) or PICU room names
+ * 5. Intensif lainnya: B0095 (HCU Tanpa Ventilator), B0103 (USMAN 6 HCU), ICCU/ICVCU, RICU
+ */
+export function mapSimrsBangsalToRl31Category(
+  kdBangsal: string,
+  nmBangsal: string
+): Rl31ServiceCategory | null {
+  const kd = kdBangsal.trim().toUpperCase();
+  const nm = nmBangsal.trim().toUpperCase();
+
+  // Check specialized intensive categories BEFORE generic ICU / Usman rules
+  if (/\bNICU\b/.test(nm)) {
+    return 'nicu';
+  }
+  if (RL31_PICU_CODES.has(kd) || /\bPICU\b/.test(nm)) {
+    return 'picu';
+  }
+  if (
+    RL31_INTENSIF_LAINNYA_CODES.has(kd) ||
+    /\b(HCU|ICCU|ICVCU|RICU)\b/.test(nm)
+  ) {
+    return 'intensif_lainnya';
+  }
+  if (
+    RL31_ICU_ONLY_CODES.has(kd) ||
+    /\bICU\b/.test(nm)
+  ) {
+    return 'icu';
+  }
+
+  // Non Intensif: all remaining validated inpatient rooms (incl. Isolasi & Perinatologi per SIRS RL 3.1)
+  if (
+    AISYAH_CODES.has(kd) ||
+    FATIMAH_CODES.has(kd) ||
+    KHADIJAH_DEWASA_CODES.has(kd) ||
+    KHADIJAH_BAYI_CODES.has(kd) ||
+    USMAN_REGULAR_CODES.has(kd) ||
+    USMAN_ISOLASI_CODES.has(kd) ||
+    /^AISYAH\s+[1-5]$/.test(nm) ||
+    /^FATIMAH\s+[1-5]$/.test(nm) ||
+    /^KHADIJAH\s+(1|2|3|3A|3B|\(ISOLASI\))$/.test(nm) ||
+    /^ROOMING IN KHADIJAH\s+(1|2|3A|3B)$/.test(nm) ||
+    nm === 'PERINATOLOGI' ||
+    nm === 'PERINATALOGI II' ||
+    nm === 'INKUBATOR' ||
+    /^USMAN\s+([1-9]|1[0-7]|BIN AFFAN\s*\(ISOLASI\))/.test(nm)
+  ) {
+    return 'non_intensif';
+  }
+
+  return null;
+}
+
+/**
+ * Maps SIMRS Khanza specialist code (`kd_sps`), specialist name (`nm_sps`), or doctor title (`nm_dokter`)
+ * into RSUD Al-Mulk's 6 inpatient SMF reporting groups:
+ * Penyakit Dalam, Bedah, Saraf, Anak, Obgyn, and Umum / Belum Ada DPJP.
+ */
+export function mapSimrsSpecialistToSmfId(
+  kdSps?: string | null,
+  nmSps?: string | null,
+  nmDokter?: string | null
+): SmfCategoryId {
+  const kd = (kdSps ?? '').trim().toUpperCase();
+  const sps = (nmSps ?? '').trim().toUpperCase();
+  const doc = (nmDokter ?? '').trim().toUpperCase();
+
+  if (
+    kd === 'S0004' ||
+    /PENYAKIT\s+DALA|INTERNA/.test(sps) ||
+    /\bSP\.?\s*PD\b/.test(doc)
+  ) {
+    return 'penyakit_dalam';
+  }
+  if (
+    kd === 'S0012' ||
+    /BEDAH/.test(sps) ||
+    /\bSP\.?\s*B\b/.test(doc)
+  ) {
+    return 'bedah';
+  }
+  if (
+    kd === 'S0015' ||
+    /SARAF|SYARAF|NEURO/.test(sps) ||
+    /\bSP\.?\s*(N|S)\b/.test(doc)
+  ) {
+    return 'saraf';
+  }
+  if (
+    kd === 'S0003' ||
+    /ANAK|PEDIAT/.test(sps) ||
+    /\bSP\.?\s*A\b/.test(doc)
+  ) {
+    return 'anak';
+  }
+  if (
+    kd === 'S0005' ||
+    /OBGYN|OBSTET|GINEK|KANDUNG/.test(sps) ||
+    /\bSP\.?\s*OG\b/.test(doc)
+  ) {
+    return 'obgyn';
+  }
+  return 'umum_lainnya';
 }
 
 const ROOM_CLASS_BY_CODE: Record<string, CensusClass> = {
@@ -722,6 +840,117 @@ export function mergeSimrsCensusSheet(
       existing.meninggalLebih48,
       incoming.meninggalLebih48
     ),
+  };
+}
+
+function sheetHasSimrsData(sheet: DailyCensusSheet): boolean {
+  if (sheet.simrsSyncedAt) return true;
+  const rows: CensusMasukPatientRow[] = [
+    ...sheet.masuk,
+    ...sheet.keluar,
+    ...sheet.pindahan,
+    ...sheet.dipindahkan,
+    ...sheet.meninggalKurang48,
+    ...sheet.meninggalLebih48,
+  ];
+  return rows.some((r) => Boolean(r.simrsSynced || r.simrsNoRawat));
+}
+
+function sheetHasAnyRows(sheet: DailyCensusSheet): boolean {
+  return (
+    sheet.masuk.length > 0 ||
+    sheet.keluar.length > 0 ||
+    sheet.pindahan.length > 0 ||
+    sheet.dipindahkan.length > 0 ||
+    sheet.meninggalKurang48.length > 0 ||
+    sheet.meninggalLebih48.length > 0
+  );
+}
+
+/**
+ * Reconciles synced SIMRS DailyCensusSheets and DailyCensusEntries across covered date ranges:
+ * - Deduplicates incoming sheets by (ruangId, tanggal), preferring later entries in `incomingSheets`.
+ * - Preserves purely manual local patient rows (`!simrsNoRawat`) and manual class overrides.
+ * - Clears stale SIMRS-only rows on sheets inside `coveredRanges` that no longer have SIMRS activity
+ *   (keeping a zeroed sheet on `todayIso` so Dashboard occupancy reflects 0 instead of falling back).
+ */
+export function reconcileSyncedCensusSheets(params: {
+  existingSheets: DailyCensusSheet[];
+  existingCensus: DailyCensusEntry[];
+  incomingSheets: DailyCensusSheet[];
+  coveredRanges: Array<{ startDate: string; endDate: string }>;
+  todayIso: string;
+  syncedAtIso: string;
+  buildEntry: (sheet: DailyCensusSheet) => DailyCensusEntry;
+}): {
+  censusSheets: DailyCensusSheet[];
+  census: DailyCensusEntry[];
+  clearedKeys: string[];
+} {
+  const sheetByKey = new Map<string, DailyCensusSheet>();
+  for (const s of params.existingSheets) {
+    sheetByKey.set(`${s.ruangId}::${s.tanggal}`, s);
+  }
+  const censusByKey = new Map<string, DailyCensusEntry>();
+  for (const c of params.existingCensus) {
+    censusByKey.set(`${c.ruangId}::${c.tanggal}`, c);
+  }
+
+  const dedupIncoming = new Map<string, DailyCensusSheet>();
+  for (const inc of params.incomingSheets) {
+    dedupIncoming.set(`${inc.ruangId}::${inc.tanggal}`, inc);
+  }
+
+  const incomingKeys = new Set<string>();
+  for (const [key, inc] of dedupIncoming.entries()) {
+    incomingKeys.add(key);
+    const merged = mergeSimrsCensusSheet(sheetByKey.get(key), inc);
+    sheetByKey.set(key, merged);
+    censusByKey.set(key, params.buildEntry(merged));
+  }
+
+  const isInCoveredRange = (tanggal: string) =>
+    params.coveredRanges.some(
+      (r) => tanggal >= r.startDate && tanggal <= r.endDate
+    );
+
+  const clearedKeys: string[] = [];
+  for (const existing of params.existingSheets) {
+    const key = `${existing.ruangId}::${existing.tanggal}`;
+    if (incomingKeys.has(key)) continue;
+    if (!isInCoveredRange(existing.tanggal)) continue;
+    if (!sheetHasSimrsData(existing)) continue;
+
+    const emptyIncoming: DailyCensusSheet = {
+      id: existing.id,
+      tanggal: existing.tanggal,
+      ruangId: existing.ruangId,
+      pasienSebelumnyaL: 0,
+      pasienSebelumnyaP: 0,
+      tempatTidurTersedia: existing.tempatTidurTersedia,
+      simrsSyncedAt: params.syncedAtIso,
+      masuk: [],
+      keluar: [],
+      pindahan: [],
+      dipindahkan: [],
+      meninggalKurang48: [],
+      meninggalLebih48: [],
+    };
+    const reconciled = mergeSimrsCensusSheet(existing, emptyIncoming);
+    if (sheetHasAnyRows(reconciled) || existing.tanggal === params.todayIso) {
+      sheetByKey.set(key, reconciled);
+      censusByKey.set(key, params.buildEntry(reconciled));
+    } else {
+      sheetByKey.delete(key);
+      censusByKey.delete(key);
+      clearedKeys.push(key);
+    }
+  }
+
+  return {
+    censusSheets: Array.from(sheetByKey.values()),
+    census: Array.from(censusByKey.values()),
+    clearedKeys,
   };
 }
 

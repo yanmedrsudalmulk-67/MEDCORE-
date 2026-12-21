@@ -1496,6 +1496,21 @@ export default function MedikaApp() {
     );
   }
 
+  function handleUpdateKtpKkKeterangan(key: string, value: string) {
+    setStore((prev) => {
+      const nextMap = { ...(prev.ktpKkKeterangan ?? {}) };
+      if (value === '') {
+        delete nextMap[key];
+      } else {
+        nextMap[key] = value;
+      }
+      return {
+        ...prev,
+        ktpKkKeterangan: Object.keys(nextMap).length > 0 ? nextMap : undefined,
+      };
+    });
+  }
+
   function handleSaveOptimusBundle(
     periodKey: string,
     bundle: OptimusRekamMedisBundle,
@@ -1647,10 +1662,12 @@ export default function MedikaApp() {
               {activeTab === 'laporan' && laporanSubTab === 'kunjungan' && (
                 <VisitReportsView
                   data={store.visitReports}
+                  ktpKkKeterangan={store.ktpKkKeterangan}
                   onUpdateKunjunganRow={handleUpdateKunjunganRow}
                   onUpdateKunjunganBulanLabel={handleUpdateKunjunganBulanLabel}
                   onUpdateCityVisitRow={handleUpdateCityVisitRow}
                   onUpdateCityVisitYear={handleUpdateCityVisitYear}
+                  onUpdateKtpKkKeterangan={handleUpdateKtpKkKeterangan}
                   onExportCsv={(filename, content, feedback) => {
                     triggerDownload(filename, content, 'text/csv;charset=utf-8');
                     showFeedback(feedback);

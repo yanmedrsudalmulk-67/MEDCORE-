@@ -1,18 +1,23 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Eye,
   Loader2,
   Search,
   WifiOff,
 } from 'lucide-react';
 import {
-  getRecordServiceLabel,
   type KlpcmServiceType,
   type RmeAuditRecapPayload,
   type RmeDateBasis,
@@ -51,21 +56,139 @@ function formatSyncTimestamp(iso?: string): string {
   });
 }
 
-function getServiceBadgeClass(layanan: KlpcmServiceType): string {
-  if (layanan === 'igd') {
-    return 'bg-[#FFF0F7] text-black border border-[#FDB0DC]';
-  }
-  if (layanan === 'rajal') {
-    return 'bg-[#EEF4FA] text-[#02499C] border border-[#C5D8EC]';
-  }
-  return 'bg-[#02499C] text-white border border-[#02499C]';
-}
-
 function getPctBarColor(pct: number): string {
   if (pct >= 100) return 'bg-[#16A34A]';
   if (pct >= 70) return 'bg-[#02499C]';
   if (pct >= 45) return 'bg-[#D97706]';
   return 'bg-[#DC2626]';
+}
+
+type KlpcmColKey =
+  | 'no'
+  | 'noRawat'
+  | 'namaPasien'
+  | 'noRM'
+  | 'ruanganPoli'
+  | 'jaminan'
+  | 'dpjp'
+  | 'penjamin'
+  | 'kelengkapan'
+  | 'status';
+
+interface KlpcmColumnDef {
+  key: KlpcmColKey;
+  label: string;
+  defaultWidth: number;
+  minWidth: number;
+  maxWidth: number;
+}
+
+const KLPCM_COL_WIDTHS_STORAGE_KEY = 'medcore_klpcm_col_widths_v1';
+
+const KLPCM_COLUMNS: ReadonlyArray<KlpcmColumnDef> = [
+  { key: 'no', label: 'No.', defaultWidth: 46, minWidth: 38, maxWidth: 100 },
+  { key: 'noRawat', label: 'No. Rawat & Tanggal', defaultWidth: 148, minWidth: 112, maxWidth: 280 },
+  { key: 'namaPasien', label: 'Nama Pasien', defaultWidth: 280, minWidth: 150, maxWidth: 560 },
+  { key: 'noRM', label: 'No. RM', defaultWidth: 96, minWidth: 72, maxWidth: 220 },
+  { key: 'ruanganPoli', label: 'Ruangan/Poli', defaultWidth: 132, minWidth: 88, maxWidth: 300 },
+  { key: 'jaminan', label: 'Jaminan', defaultWidth: 82, minWidth: 64, maxWidth: 180 },
+  { key: 'dpjp', label: 'DPJP Utama', defaultWidth: 196, minWidth: 110, maxWidth: 420 },
+  { key: 'penjamin', label: 'Penjamin', defaultWidth: 96, minWidth: 70, maxWidth: 220 },
+  { key: 'kelengkapan', label: 'Kelengkapan RME', defaultWidth: 126, minWidth: 104, maxWidth: 240 },
+  { key: 'status', label: 'Status', defaultWidth: 108, minWidth: 88, maxWidth: 220 },
+];
+
+const DEFAULT_KLPCM_COL_WIDTHS: Record<KlpcmColKey, number> = KLPCM_COLUMNS.reduce(
+  (acc, col) => {
+    acc[col.key] = col.defaultWidth;
+    return acc;
+  },
+  {} as Record<KlpcmColKey, number>
+);
+
+function clampColWidth(col: KlpcmColumnDef, width: number): number {
+  return Math.max(col.minWidth, Math.min(col.maxWidth, Math.round(width)));
+}
+
+const klpcmColWidthListeners = new Set<() => void>();
+let cachedColWidthsRaw: string | null = null;
+let cachedColWidthsValue: Record<KlpcmColKey, number> = DEFAULT_KLPCM_COL_WIDTHS;
+
+function subscribeKlpcmColWidths(listener: () => void): () => void {
+  klpcmColWidthListeners.add(listener);
+  const handleStorage = (e: StorageEvent) => {
+    if (e.key === KLPCM_COL_WIDTHS_STORAGE_KEY || e.key === null) {
+      listener();
+    }
+  };
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', handleStorage);
+  }
+  return () => {
+    klpcmColWidthListeners.delete(listener);
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('storage', handleStorage);
+    }
+  };
+}
+
+function getKlpcmColWidthsSnapshot(): Record<KlpcmColKey, number> {
+  if (typeof window === 'undefined') return DEFAULT_KLPCM_COL_WIDTHS;
+  try {
+    const raw = window.localStorage.getItem(KLPCM_COL_WIDTHS_STORAGE_KEY);
+    if (raw === cachedColWidthsRaw) return cachedColWidthsValue;
+    cachedColWidthsRaw = raw;
+    if (!raw) {
+      cachedColWidthsValue = DEFAULT_KLPCM_COL_WIDTHS;
+      return cachedColWidthsValue;
+    }
+    const parsed = JSON.parse(raw) as Partial<Record<KlpcmColKey, unknown>>;
+    const next = { ...DEFAULT_KLPCM_COL_WIDTHS };
+    for (const col of KLPCM_COLUMNS) {
+      const val = Number(parsed?.[col.key]);
+      if (Number.isFinite(val) && val > 0) {
+        next[col.key] = clampColWidth(col, val);
+      }
+    }
+    cachedColWidthsValue = next;
+    return cachedColWidthsValue;
+  } catch {
+    return DEFAULT_KLPCM_COL_WIDTHS;
+  }
+}
+
+function getKlpcmColWidthsServerSnapshot(): Record<KlpcmColKey, number> {
+  return DEFAULT_KLPCM_COL_WIDTHS;
+}
+
+function writeKlpcmColWidths(widths: Record<KlpcmColKey, number>): void {
+  try {
+    const serialized = JSON.stringify(widths);
+    window.localStorage.setItem(KLPCM_COL_WIDTHS_STORAGE_KEY, serialized);
+    cachedColWidthsRaw = serialized;
+    cachedColWidthsValue = widths;
+  } catch {
+    cachedColWidthsValue = widths;
+  }
+  for (const listener of klpcmColWidthListeners) {
+    listener();
+  }
+}
+
+function renderSlashBreakableText(value: string): React.ReactNode {
+  if (!value.includes('/')) return value;
+  const parts = value.split('/');
+  return parts.map((part, idx) => (
+    <React.Fragment key={idx}>
+      {idx > 0 && (
+        <>
+          <span>/</span>
+          <wbr />
+        </>
+      )}
+      {part}
+    </React.Fragment>
+  ));
 }
 
 function getPctTextColor(pct: number): string {
@@ -109,6 +232,89 @@ export default function AssemblingView({
     noRawat: string;
     layanan: KlpcmServiceType;
   } | null>(null);
+
+  const persistedColWidths = useSyncExternalStore(
+    subscribeKlpcmColWidths,
+    getKlpcmColWidthsSnapshot,
+    getKlpcmColWidthsServerSnapshot
+  );
+  const [dragColWidths, setDragColWidths] = useState<Record<KlpcmColKey, number> | null>(
+    null
+  );
+  const colWidths = dragColWidths ?? persistedColWidths;
+  const cleanupResizeRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      cleanupResizeRef.current?.();
+      cleanupResizeRef.current = null;
+    };
+  }, []);
+
+  const handleColResizeStart = useCallback(
+    (col: KlpcmColumnDef, event: React.PointerEvent<HTMLDivElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      cleanupResizeRef.current?.();
+
+      const startX = event.clientX;
+      const startWidth = colWidths[col.key];
+      let latestWidths: Record<KlpcmColKey, number> = { ...colWidths };
+
+      const prevCursor = document.body.style.cursor;
+      const prevUserSelect = document.body.style.userSelect;
+      document.body.style.cursor = 'col-resize';
+      document.body.style.userSelect = 'none';
+
+      const handlePointerMove = (moveEvent: PointerEvent) => {
+        const nextWidth = clampColWidth(
+          col,
+          startWidth + (moveEvent.clientX - startX)
+        );
+        latestWidths = { ...latestWidths, [col.key]: nextWidth };
+        setDragColWidths(latestWidths);
+      };
+
+      const finish = () => {
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevUserSelect;
+        cleanupResizeRef.current = null;
+        writeKlpcmColWidths(latestWidths);
+        setDragColWidths(null);
+      };
+
+      cleanupResizeRef.current = () => {
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', finish);
+        window.removeEventListener('pointercancel', finish);
+        document.body.style.cursor = prevCursor;
+        document.body.style.userSelect = prevUserSelect;
+      };
+
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', finish);
+      window.addEventListener('pointercancel', finish);
+    },
+    [colWidths]
+  );
+
+  const handleResetColWidth = useCallback(
+    (col: KlpcmColumnDef) => {
+      writeKlpcmColWidths({
+        ...persistedColWidths,
+        [col.key]: col.defaultWidth,
+      });
+    },
+    [persistedColWidths]
+  );
+
+  const totalTableWidth = useMemo(
+    () => KLPCM_COLUMNS.reduce((sum, col) => sum + colWidths[col.key], 0),
+    [colWidths]
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -688,26 +894,47 @@ export default function AssemblingView({
         {/* Patient List Table */}
         {!error && (
           <div className="space-y-3">
-            <div className="overflow-x-auto rounded-xl border border-[#DDE4EE]">
-              <table className="w-full min-w-[960px] border-collapse text-xs">
+            <div className="overflow-x-auto rounded-xl border border-[#CBD5E1]">
+              <table
+                style={{ width: `${totalTableWidth}px`, minWidth: '100%' }}
+                className="table-fixed border-collapse text-xs"
+              >
+                <colgroup>
+                  {KLPCM_COLUMNS.map((col) => (
+                    <col
+                      key={col.key}
+                      style={{ width: `${colWidths[col.key]}px` }}
+                    />
+                  ))}
+                </colgroup>
                 <thead>
                   <tr className="bg-[#02499C] text-white">
-                    <th className="px-2.5 py-2.5 text-center font-bold w-11">No.</th>
-                    <th className="px-3 py-2.5 text-left font-bold">No. Rawat &amp; Tanggal</th>
-                    <th className="px-3 py-2.5 text-left font-bold">Pasien &amp; No. RM</th>
-                    <th className="px-3 py-2.5 text-left font-bold">Layanan &amp; Ruangan/Poli</th>
-                    <th className="px-3 py-2.5 text-left font-bold">DPJP Utama</th>
-                    <th className="px-2.5 py-2.5 text-center font-bold">Penjamin</th>
-                    <th className="px-3 py-2.5 text-center font-bold w-36">Kelengkapan RME</th>
-                    <th className="px-2.5 py-2.5 text-center font-bold w-32">Status</th>
-                    <th className="px-2.5 py-2.5 text-center font-bold w-28">Aksi</th>
+                    {KLPCM_COLUMNS.map((col, colIdx) => (
+                      <th
+                        key={col.key}
+                        className="relative border-r border-white/30 last:border-r-0 px-2 py-2.5 text-center font-bold align-middle break-words"
+                      >
+                        <span>{col.label}</span>
+                        <div
+                          role="separator"
+                          aria-orientation="vertical"
+                          aria-label={`Atur lebar kolom ${col.label}`}
+                          title="Geser untuk mengatur lebar kolom (klik ganda untuk reset)"
+                          onPointerDown={(e) => handleColResizeStart(col, e)}
+                          onDoubleClick={() => handleResetColWidth(col)}
+                          className={`absolute right-0 top-0 bottom-0 z-20 w-2 cursor-col-resize select-none touch-none transition-colors hover:bg-[#FDB0DC]/75 active:bg-[#FDB0DC] ${
+                            colIdx === KLPCM_COLUMNS.length - 1 ? '' : '-mr-1'
+                          }`}
+                        />
+                      </th>
+                    ))}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-[#E8EDF4]">
+                <tbody className="divide-y divide-[#CBD5E1]">
                   {paginatedPatients.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={9}
+                        colSpan={KLPCM_COLUMNS.length}
                         className="px-4 py-10 text-center text-xs text-[#64748B]"
                       >
                         {loading
@@ -729,60 +956,55 @@ export default function AssemblingView({
                           }
                           className="group bg-white hover:bg-[#F1F6FC] transition-colors cursor-pointer"
                         >
-                          <td className="px-2.5 py-2.5 text-center font-mono text-[11px] font-semibold text-[#5C647D] tabular-nums">
+                          <td className="overflow-hidden border-r border-[#CBD5E1] px-1.5 py-2.5 text-center align-middle font-mono text-[11px] font-semibold text-[#5C647D] tabular-nums">
                             {rowNum}
                           </td>
-                          <td className="px-3 py-2.5">
-                            <p className="font-mono text-[11.5px] font-bold text-[#02499C] group-hover:underline">
-                              {p.noRawat}
+                          <td className="overflow-hidden border-r border-[#CBD5E1] px-2 py-2.5 text-left align-middle break-words [overflow-wrap:anywhere]">
+                            <p className="font-mono text-[11.5px] font-bold leading-snug text-[#02499C] group-hover:underline">
+                              {renderSlashBreakableText(p.noRawat)}
                             </p>
-                            <p className="mt-0.5 text-[10.5px] text-[#5C647D] tabular-nums">
-                              {p.layanan === 'ranap'
-                                ? `Msk ${p.tglMasuk}${p.tglPulang ? ` · Plg ${p.tglPulang}` : ' · Dirawat'}`
-                                : `${p.tglMasuk} · ${p.kategori}`}
-                            </p>
+                            {p.layanan === 'ranap' ? (
+                              <div className="mt-0.5 space-y-0.5 text-[10.5px] leading-snug text-[#5C647D] tabular-nums">
+                                <p>Msk: {p.tglMasuk || '-'}</p>
+                                <p>Plg: {p.tglPulang || 'Dirawat'}</p>
+                              </div>
+                            ) : (
+                              <div className="mt-0.5 space-y-0.5 text-[10.5px] leading-snug text-[#5C647D] tabular-nums">
+                                <p>Tgl: {p.tglMasuk || '-'}</p>
+                                <p>{p.kategori}</p>
+                              </div>
+                            )}
                           </td>
-                          <td className="px-3 py-2.5">
-                            <p className="font-bold text-black leading-snug">
+                          <td className="overflow-hidden border-r border-[#CBD5E1] px-2.5 py-2.5 text-left align-middle">
+                            <p className="font-bold text-black leading-snug break-words [overflow-wrap:anywhere]">
                               {p.namaPasien}{' '}
                               <span className="font-normal text-[#5C647D]">
                                 ({p.jenisKelamin} / {p.umurText})
                               </span>
                             </p>
-                            <p className="mt-0.5 font-mono text-[10.5px] text-[#475569]">
-                              RM: <strong className="text-black">{p.noRM}</strong>
-                              {p.diagnosaKode !== '-' ? ` · ${p.diagnosaKode}` : ''}
-                            </p>
                           </td>
-                          <td className="px-3 py-2.5">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span
-                                className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold ${getServiceBadgeClass(
-                                  p.layanan
-                                )}`}
-                              >
-                                {getRecordServiceLabel(p.layanan)}
-                              </span>
-                              <span className="font-bold text-black">
-                                {p.reportingUnitNama}
-                              </span>
-                            </div>
-                            <p className="mt-0.5 text-[10.5px] text-[#5C647D] truncate max-w-[210px]">
-                              {p.nmUnitSimrs}
-                              {p.kelas ? ` · ${p.kelas}` : ''}
-                            </p>
+                          <td className="overflow-hidden border-r border-[#CBD5E1] px-2 py-2.5 text-center align-middle font-mono text-[11.5px] font-bold leading-snug text-black tabular-nums break-words [overflow-wrap:anywhere]">
+                            {renderSlashBreakableText(p.noRM)}
                           </td>
-                          <td className="px-3 py-2.5 text-[#1E293B] font-medium max-w-[190px] truncate">
+                          <td className="overflow-hidden border-r border-[#CBD5E1] px-2 py-2.5 text-left align-middle font-bold leading-snug text-black break-words [overflow-wrap:anywhere]">
+                            {p.reportingUnitNama}
+                          </td>
+                          <td className="overflow-hidden border-r border-[#CBD5E1] px-1.5 py-2.5 text-center align-middle">
+                            <span className="inline-flex max-w-full justify-center rounded-md bg-[#EEF4FA] px-2 py-0.5 text-[10.5px] font-bold leading-tight text-[#02499C] whitespace-normal break-words">
+                              {p.kelas || '-'}
+                            </span>
+                          </td>
+                          <td className="overflow-hidden border-r border-[#CBD5E1] px-2 py-2.5 text-left align-middle text-[#1E293B] font-medium leading-snug break-words [overflow-wrap:anywhere]">
                             {p.dpjp}
                           </td>
-                          <td className="px-2.5 py-2.5 text-center">
-                            <span className="inline-flex rounded-md bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-bold text-[#334155]">
+                          <td className="overflow-hidden border-r border-[#CBD5E1] px-1.5 py-2.5 text-center align-middle">
+                            <span className="inline-flex max-w-full justify-center rounded-md bg-[#F1F5F9] px-2 py-0.5 text-[10.5px] font-bold leading-tight text-[#334155] whitespace-normal break-words">
                               {p.penjamin}
                             </span>
                           </td>
-                          <td className="px-3 py-2.5 text-center">
+                          <td className="overflow-hidden border-r border-[#CBD5E1] px-2 py-2.5 text-center align-middle">
                             <div className="flex flex-col items-center gap-1">
-                              <span className="font-mono text-[11px] tabular-nums">
+                              <span className="font-mono text-[11px] leading-tight tabular-nums break-words">
                                 <strong className="text-black">
                                   {p.filledCount}/{p.totalMandatory}
                                 </strong>{' '}
@@ -790,7 +1012,7 @@ export default function AssemblingView({
                                   ({p.completenessPct.toFixed(1)}%)
                                 </span>
                               </span>
-                              <div className="h-1.5 w-24 overflow-hidden rounded-full bg-[#E2E8F0]">
+                              <div className="h-1.5 w-full max-w-[84px] overflow-hidden rounded-full bg-[#E2E8F0]">
                                 <div
                                   style={{
                                     width: `${Math.min(100, p.completenessPct)}%`,
@@ -802,34 +1024,18 @@ export default function AssemblingView({
                               </div>
                             </div>
                           </td>
-                          <td className="px-2.5 py-2.5 text-center">
+                          <td className="overflow-hidden px-1.5 py-2.5 text-center align-middle">
                             {p.isComplete ? (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-[#86EFAC] bg-[#DCFCE7] px-2.5 py-0.5 text-[10.5px] font-bold text-[#166534]">
+                              <span className="inline-flex max-w-full flex-wrap items-center justify-center gap-1 rounded-full border border-[#86EFAC] bg-[#DCFCE7] px-2 py-0.5 text-[10.5px] font-bold leading-tight text-[#166534] whitespace-normal break-words group-hover:brightness-95">
                                 <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
                                 Lengkap
                               </span>
                             ) : (
-                              <span className="inline-flex items-center gap-1 rounded-full border border-[#FCA5A5] bg-[#FEE2E2] px-2.5 py-0.5 text-[10.5px] font-bold text-[#991B1B]">
+                              <span className="inline-flex max-w-full flex-wrap items-center justify-center gap-1 rounded-full border border-[#FCA5A5] bg-[#FEE2E2] px-2 py-0.5 text-[10.5px] font-bold leading-tight text-[#991B1B] whitespace-normal break-words group-hover:brightness-95">
                                 <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
                                 {p.missingCount} KLPCM
                               </span>
                             )}
-                          </td>
-                          <td className="px-2.5 py-2.5 text-center">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedPatient({
-                                  noRawat: p.noRawat,
-                                  layanan: p.layanan,
-                                });
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg bg-[#02499C] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#01397A] transition-colors cursor-pointer"
-                            >
-                              <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                              <span>Lihat</span>
-                            </button>
                           </td>
                         </tr>
                       );

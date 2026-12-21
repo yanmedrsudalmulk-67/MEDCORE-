@@ -63,6 +63,7 @@ import {
   getLocalTodayIso,
   isReturnOnTime,
   type DashboardTrendPeriodType,
+  type LiveBedOccupancyPayload,
 } from '@/lib/rm-calculations';
 
 interface OverviewViewProps {
@@ -172,6 +173,8 @@ export default function OverviewView({
   const [simrsRmeTrendMap, setSimrsRmeTrendMap] = useState<
     Record<string, RmeMonthlyTrendPoint>
   >({});
+  const [liveOccupancy, setLiveOccupancy] =
+    useState<LiveBedOccupancyPayload | null>(null);
 
   const activePeriodSelection = useMemo<CensusReportPeriodSelection>(
     () => ({
@@ -514,6 +517,75 @@ export default function OverviewView({
       isCurrentMonthPeriod,
     ]
   );
+
+  // Poll realtime inpatient bed occupancy directly from SIMRS Khanza kamar_inap
+  useEffect(() => {
+    if (!isCurrentMonthPeriod) {
+      return;
+    }
+    let cancelled = false;
+    async function loadLiveOccupancy() {
+      try {
+        const res = await fetch('/api/simrs/occupancy', {
+          cache: 'no-store',
+        });
+        if (!res.ok) return;
+        const json = (await res.json()) as {
+          ok?: boolean;
+          offline?: boolean;
+          data?: LiveBedOccupancyPayload | null;
+        };
+        if (cancelled) return;
+        if (json.ok && !json.offline && json.data) {
+          setLiveOccupancy(json.data);
+        } else {
+          setLiveOccupancy(null);
+        }
+      } catch {
+        if (!cancelled) setLiveOccupancy(null);
+      }
+    }
+    void loadLiveOccupancy();
+    const intervalId = window.setInterval(() => {
+      void loadLiveOccupancy();
+    }, 15_000);
+    const handleRefreshEvent = () => {
+      void loadLiveOccupancy();
+    };
+    window.addEventListener('focus', handleRefreshEvent);
+    window.addEventListener('online', handleRefreshEvent);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleRefreshEvent);
+      window.removeEventListener('online', handleRefreshEvent);
+    };
+  }, [isCurrentMonthPeriod, simrsStatus?.connected]);
+
+  const activeWardOccupancy =
+    isCurrentMonthPeriod && liveOccupancy ? liveOccupancy.rows : wardOccupancy;
+  const activeOccupancyTotalTT =
+    isCurrentMonthPeriod && liveOccupancy
+      ? liveOccupancy.totalTT
+      : todaySnapshot.totalTT;
+  const activeOccupancyTerisi =
+    isCurrentMonthPeriod && liveOccupancy
+      ? liveOccupancy.totalTerisi
+      : activeWardOccupancy.reduce((s, r) => s + r.terisi, 0);
+  const activeOccupancyKosong = Math.max(
+    0,
+    activeOccupancyTotalTT - activeOccupancyTerisi
+  );
+  const liveOccupancyTimeLabel = useMemo(() => {
+    if (!liveOccupancy?.syncedAt) return '';
+    const d = new Date(liveOccupancy.syncedAt);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    });
+  }, [liveOccupancy]);
 
   const tupoksiSummary = useMemo(
     () => aggregateKlpcmByTupoksi(periodRecords),
@@ -1397,9 +1469,11 @@ export default function OverviewView({
           </div>
           <span className="text-[11px] font-medium text-white/90 tabular-nums">
             {isCurrentMonthPeriod
-              ? todaySnapshot.isFallbackDate
-                ? `Posisi terakhir sensus: ${formatIndonesianDate(todaySnapshot.referenceDate)} · Kunjungan: ${formatIndonesianDate(todayIso)}`
-                : `Tanggal ${formatIndonesianDate(todayIso)}`
+              ? liveOccupancy
+                ? `Live SIMRS${liveOccupancyTimeLabel ? ` (${liveOccupancyTimeLabel})` : ''} · Kunjungan: ${formatIndonesianDate(todayIso)}`
+                : todaySnapshot.isFallbackDate
+                  ? `Posisi terakhir sensus: ${formatIndonesianDate(todaySnapshot.referenceDate)} · Kunjungan: ${formatIndonesianDate(todayIso)}`
+                  : `Tanggal ${formatIndonesianDate(todayIso)}`
               : `${formatIndonesianDate(activePeriodMeta.startDate)} – ${formatIndonesianDate(activePeriodMeta.endDate)}`}
           </span>
         </div>
@@ -1409,12 +1483,12 @@ export default function OverviewView({
             ? [
                 {
                   label: 'Pasien Dirawat',
-                  value: `${todaySnapshot.pasienDirawat}`,
-                  sub: `dari ${todaySnapshot.totalTT} TT`,
+                  value: `${isCurrentMonthPeriod && liveOccupancy ? activeOccupancyTerisi : todaySnapshot.pasienDirawat}`,
+                  sub: `dari ${activeOccupancyTotalTT} TT`,
                 },
                 {
                   label: 'Tempat Tidur Kosong',
-                  value: `${todaySnapshot.ttKosong}`,
+                  value: `${isCurrentMonthPeriod && liveOccupancy ? activeOccupancyKosong : todaySnapshot.ttKosong}`,
                   sub: 'siap diisi',
                 },
                 {
@@ -1772,22 +1846,46 @@ export default function OverviewView({
 
         {/* Right Chart: Bed Occupancy per Inpatient Room (53 TT) */}
         <article className="neu-card lg:col-span-6 rounded-[22px] sm:rounded-[26px] p-4 sm:p-6 flex flex-col justify-between">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#E4E7EE]">
-            <div>
+          <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-2 pb-3 border-b border-[#E4E7EE]">
+            <div className="min-w-0">
               <h2 className="font-heading text-sm sm:text-base font-bold text-black">
                 Keterisian Tempat Tidur per Ruangan
               </h2>
               <p className="text-[11px] sm:text-xs text-[#5C647D]">
-                Distribusi pasien terisi vs kapasitas TT pada {wardOccupancy.length} ruang rawat inap ({isCurrentMonthPeriod ? 'hari ini' : activePeriodMeta.shortLabel}).
+                {activeWardOccupancy.length} ruang rawat inap ·{' '}
+                {isCurrentMonthPeriod
+                  ? liveOccupancy
+                    ? `Live SIMRS${liveOccupancyTimeLabel ? ` (${liveOccupancyTimeLabel})` : ''}`
+                    : 'data sensus hari ini'
+                  : activePeriodMeta.shortLabel}
               </p>
             </div>
-            <span className="rounded-full bg-[#FDB0DC] px-3 py-1 font-mono text-[11px] font-bold text-black shadow-xs tabular-nums">
-              {wardOccupancy.reduce((s, r) => s + r.terisi, 0)}/{todaySnapshot.totalTT} TT Terisi
-            </span>
+            <div className="flex items-center gap-1.5 shrink-0">
+              {isCurrentMonthPeriod && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                    liveOccupancy
+                      ? 'bg-[#DCFCE7] text-[#166534]'
+                      : 'bg-[#F1F5F9] text-[#475569]'
+                  }`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      liveOccupancy ? 'bg-[#16A34A]' : 'bg-[#94A3B8]'
+                    }`}
+                  />
+                  {liveOccupancy ? 'Live' : 'Sensus'}
+                </span>
+              )}
+              <span className="rounded-full bg-[#FDB0DC] px-3 py-1 font-mono text-[11px] font-bold text-black shadow-xs tabular-nums">
+                {activeOccupancyTerisi}/{activeOccupancyTotalTT} TT Terisi
+              </span>
+            </div>
           </div>
 
           <div className="mt-3.5 space-y-2.5">
-            {wardOccupancy.map((row, wIdx) => {
+            {activeWardOccupancy.map((row, wIdx) => {
               const roomPaletteBars = [
                 'bg-[#02499C]',
                 'bg-[#E47AB6]',

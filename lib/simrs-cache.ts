@@ -2,10 +2,13 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import type {
   KlpcmServiceType,
+  Rl31ReportPayload,
   RmeAuditRecapPayload,
   RmeDateBasis,
   RmeMonthlyTrendPoint,
   RmePatientAuditRow,
+  SimrsKtpKkReportPayload,
+  SmfCensusReportPayload,
   TopDiseasesReportPayload,
 } from './rm-types';
 import { summarizeRmeServiceOption1 } from './rm-calculations';
@@ -32,6 +35,24 @@ interface TopDiseasesCacheEnvelope {
   latestKey: string;
   updatedAt: string;
   snapshots: Record<string, TopDiseasesReportPayload>;
+}
+
+interface KtpKkCacheEnvelope {
+  latestKey: string;
+  updatedAt: string;
+  snapshots: Record<string, SimrsKtpKkReportPayload>;
+}
+
+interface Rl31CacheEnvelope {
+  latestKey: string;
+  updatedAt: string;
+  snapshots: Record<string, Rl31ReportPayload>;
+}
+
+interface SmfCacheEnvelope {
+  latestKey: string;
+  updatedAt: string;
+  snapshots: Record<string, SmfCensusReportPayload>;
 }
 
 function getDataCachePath(
@@ -413,6 +434,237 @@ export async function readSimrsTopDiseasesCache(
         offline: true,
         fromCache: true,
         cacheFallbackFromPeriod: false,
+      },
+    };
+  }
+
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 4. SIMRS KTP/KK Ranap & Rajal Cache (`data/simrs-ktp-kk-cache.json`)
+// ---------------------------------------------------------------------------
+
+export async function writeSimrsKtpKkCache(
+  payload: SimrsKtpKkReportPayload,
+  appRoot?: string
+): Promise<void> {
+  const filePath = getDataCachePath('simrs-ktp-kk-cache.json', appRoot);
+  const existing = (await readJsonSafe<KtpKkCacheEnvelope>(filePath)) ?? {
+    latestKey: '',
+    updatedAt: new Date().toISOString(),
+    snapshots: {},
+  };
+
+  const key = makeTopDiseasesKey(payload.startDate, payload.endDate);
+  const prevSnap = existing.snapshots[key];
+  if (payload.rows.length === 0 && prevSnap && prevSnap.rows.length > 0) {
+    return;
+  }
+
+  const storedPayload: SimrsKtpKkReportPayload = {
+    ...payload,
+    source: 'simrs',
+    offline: false,
+    fromCache: false,
+  };
+
+  const nextSnapshots = pruneOldestByTimestamp<SimrsKtpKkReportPayload>(
+    {
+      ...existing.snapshots,
+      [key]: storedPayload,
+    },
+    MAX_TOP_DISEASE_SNAPSHOTS,
+    (item) => item.generatedAt || '',
+    key
+  );
+
+  await atomicWriteCacheJson(filePath, {
+    latestKey: payload.rows.length > 0 || !existing.latestKey ? key : existing.latestKey,
+    updatedAt: new Date().toISOString(),
+    snapshots: nextSnapshots,
+  } satisfies KtpKkCacheEnvelope);
+}
+
+export async function readSimrsKtpKkCache(
+  startDate: string,
+  endDate: string,
+  appRoot?: string
+): Promise<{ payload: SimrsKtpKkReportPayload; exactMatch: boolean } | null> {
+  const filePath = getDataCachePath('simrs-ktp-kk-cache.json', appRoot);
+  const existing = await readJsonSafe<KtpKkCacheEnvelope>(filePath);
+  if (!existing || !existing.snapshots) return null;
+
+  const key = makeTopDiseasesKey(startDate, endDate);
+  const exact = existing.snapshots[key];
+  if (
+    exact &&
+    Array.isArray(exact.rows) &&
+    (exact.rows.length === 0 || 'diagnosa' in exact.rows[0])
+  ) {
+    return {
+      exactMatch: true,
+      payload: {
+        ...exact,
+        source: 'cache',
+        offline: true,
+        fromCache: true,
+      },
+    };
+  }
+
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 5. SIMRS RL 3.1 Service Indicators Cache (`data/simrs-rl31-cache.json`)
+// ---------------------------------------------------------------------------
+
+export async function writeSimrsRl31Cache(
+  payload: Rl31ReportPayload,
+  appRoot?: string
+): Promise<void> {
+  const filePath = getDataCachePath('simrs-rl31-cache.json', appRoot);
+  const existing = (await readJsonSafe<Rl31CacheEnvelope>(filePath)) ?? {
+    latestKey: '',
+    updatedAt: new Date().toISOString(),
+    snapshots: {},
+  };
+
+  const key = makeTopDiseasesKey(payload.startDate, payload.endDate);
+  const hasActivity = payload.rows.some(
+    (r) => r.hariPerawatan > 0 || r.keluarHidupDanMati > 0
+  );
+  const prevSnap = existing.snapshots[key];
+  const prevHasActivity = Boolean(
+    prevSnap?.rows?.some((r) => r.hariPerawatan > 0 || r.keluarHidupDanMati > 0)
+  );
+  if (!hasActivity && prevHasActivity) {
+    return;
+  }
+
+  const storedPayload: Rl31ReportPayload = {
+    ...payload,
+    source: 'simrs',
+    offline: false,
+    fromCache: false,
+  };
+
+  const nextSnapshots = pruneOldestByTimestamp<Rl31ReportPayload>(
+    {
+      ...existing.snapshots,
+      [key]: storedPayload,
+    },
+    MAX_TOP_DISEASE_SNAPSHOTS,
+    (item) => item.generatedAt || '',
+    key
+  );
+
+  await atomicWriteCacheJson(filePath, {
+    latestKey: hasActivity || !existing.latestKey ? key : existing.latestKey,
+    updatedAt: new Date().toISOString(),
+    snapshots: nextSnapshots,
+  } satisfies Rl31CacheEnvelope);
+}
+
+export async function readSimrsRl31Cache(
+  startDate: string,
+  endDate: string,
+  appRoot?: string
+): Promise<{ payload: Rl31ReportPayload; exactMatch: boolean } | null> {
+  const filePath = getDataCachePath('simrs-rl31-cache.json', appRoot);
+  const existing = await readJsonSafe<Rl31CacheEnvelope>(filePath);
+  if (!existing || !existing.snapshots) return null;
+
+  const key = makeTopDiseasesKey(startDate, endDate);
+  const exact = existing.snapshots[key];
+  if (exact && Array.isArray(exact.rows) && exact.rows.length === 5 && exact.average) {
+    return {
+      exactMatch: true,
+      payload: {
+        ...exact,
+        source: 'cache',
+        offline: true,
+        fromCache: true,
+      },
+    };
+  }
+
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 6. SIMRS SMF Census Recap Cache (`data/simrs-smf-cache.json`)
+// ---------------------------------------------------------------------------
+
+export async function writeSimrsSmfCache(
+  payload: SmfCensusReportPayload,
+  appRoot?: string
+): Promise<void> {
+  const filePath = getDataCachePath('simrs-smf-cache.json', appRoot);
+  const existing = (await readJsonSafe<SmfCacheEnvelope>(filePath)) ?? {
+    latestKey: '',
+    updatedAt: new Date().toISOString(),
+    snapshots: {},
+  };
+
+  const key = makeTopDiseasesKey(payload.startDate, payload.endDate);
+  const hasActivity = payload.rows.some(
+    (r) => r.hariPerawatan > 0 || r.keluarHidupDanMati > 0 || r.pasienMasuk > 0
+  );
+  const prevSnap = existing.snapshots[key];
+  const prevHasActivity = Boolean(
+    prevSnap?.rows?.some(
+      (r) => r.hariPerawatan > 0 || r.keluarHidupDanMati > 0 || r.pasienMasuk > 0
+    )
+  );
+  if (!hasActivity && prevHasActivity) {
+    return;
+  }
+
+  const storedPayload: SmfCensusReportPayload = {
+    ...payload,
+    source: 'simrs',
+    offline: false,
+    fromCache: false,
+  };
+
+  const nextSnapshots = pruneOldestByTimestamp<SmfCensusReportPayload>(
+    {
+      ...existing.snapshots,
+      [key]: storedPayload,
+    },
+    MAX_TOP_DISEASE_SNAPSHOTS,
+    (item) => item.generatedAt || '',
+    key
+  );
+
+  await atomicWriteCacheJson(filePath, {
+    latestKey: hasActivity || !existing.latestKey ? key : existing.latestKey,
+    updatedAt: new Date().toISOString(),
+    snapshots: nextSnapshots,
+  } satisfies SmfCacheEnvelope);
+}
+
+export async function readSimrsSmfCache(
+  startDate: string,
+  endDate: string,
+  appRoot?: string
+): Promise<{ payload: SmfCensusReportPayload; exactMatch: boolean } | null> {
+  const filePath = getDataCachePath('simrs-smf-cache.json', appRoot);
+  const existing = await readJsonSafe<SmfCacheEnvelope>(filePath);
+  if (!existing || !existing.snapshots) return null;
+
+  const key = makeTopDiseasesKey(startDate, endDate);
+  const exact = existing.snapshots[key];
+  if (exact && Array.isArray(exact.rows) && exact.rows.length > 0 && exact.totals) {
+    return {
+      exactMatch: true,
+      payload: {
+        ...exact,
+        source: 'cache',
+        offline: true,
+        fromCache: true,
       },
     };
   }

@@ -5,28 +5,33 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  Download,
-  Printer,
+  Loader2,
+  WifiOff,
 } from 'lucide-react';
 import type {
   CityVisitMonthRow,
   HospitalVisitReportsData,
+  KtpKkServiceFilter,
+  SimrsKtpKkReportPayload,
   VisitReportCountsRow,
   VisitReportSheetTab,
 } from '@/lib/rm-types';
 import {
   MONTH_NAMES_ID,
   MONTH_SHORT_NAMES_ID,
-  buildCsvContent,
   calculateCityVisitRowTotal,
   calculateCityVisitTotals,
   calculateRajalTotals,
   calculateVisitReportRowTotal,
+  formatRupiahId,
+  getKtpKkNoteKey,
   getLocalCurrentMonthYear,
+  summarizeKtpKkRows,
 } from '@/lib/rm-calculations';
 
 interface VisitReportsViewProps {
   data: HospitalVisitReportsData;
+  ktpKkKeterangan?: Record<string, string>;
   onUpdateKunjunganRow: (
     rowId: string,
     patch: Partial<VisitReportCountsRow>
@@ -37,7 +42,8 @@ interface VisitReportsViewProps {
     patch: Partial<CityVisitMonthRow>
   ) => void;
   onUpdateCityVisitYear: (nextYear: number) => void;
-  onExportCsv: (filename: string, csvContent: string, description: string) => void;
+  onUpdateKtpKkKeterangan?: (key: string, value: string) => void;
+  onExportCsv?: (filename: string, csvContent: string, description: string) => void;
   onVisitPeriodChange?: (params: {
     visitMonth: number;
     visitYear: number;
@@ -54,7 +60,27 @@ const SHEET_TABS: Array<{ id: VisitReportSheetTab; label: string }> = [
     id: 'kota_luar_kota',
     label: 'Pasien Kota & Luar Kota',
   },
+  {
+    id: 'ktp_kk',
+    label: 'Ranap & Rajal KTP/KK',
+  },
 ];
+
+function renderSlashBreakableText(value: string): React.ReactNode {
+  if (!value.includes('/')) return value;
+  const parts = value.split('/');
+  return parts.map((part, idx) => (
+    <React.Fragment key={idx}>
+      {idx > 0 && (
+        <>
+          <span>/</span>
+          <wbr />
+        </>
+      )}
+      {part}
+    </React.Fragment>
+  ));
+}
 
 type KunjunganNumericKey =
   | 'ktpKk'
@@ -118,11 +144,12 @@ function formatTitleCaseMonthYear(label: string): string {
 
 export default function VisitReportsView({
   data,
+  ktpKkKeterangan,
   onUpdateKunjunganRow,
   onUpdateKunjunganBulanLabel,
   onUpdateCityVisitRow,
   onUpdateCityVisitYear,
-  onExportCsv,
+  onUpdateKtpKkKeterangan,
   onVisitPeriodChange,
 }: VisitReportsViewProps) {
   const [activeSheet, setActiveSheet] = useState<VisitReportSheetTab>(
@@ -134,6 +161,76 @@ export default function VisitReportsView({
   const parsedKunjunganPeriod = useMemo(
     () => parseMonthYearLabel(data.kunjunganBulanLabel),
     [data.kunjunganBulanLabel]
+  );
+
+  const [ktpPeriod, setKtpPeriod] = useState<{ month: number; year: number }>(() => {
+    const p = parseMonthYearLabel(data.kunjunganBulanLabel);
+    return { month: p.monthIndex, year: p.year };
+  });
+  const [ktpFilter, setKtpFilter] = useState<KtpKkServiceFilter>('all');
+  const [ktpPayload, setKtpPayload] = useState<SimrsKtpKkReportPayload | null>(null);
+  const [ktpLoadedPeriodKey, setKtpLoadedPeriodKey] = useState<string>('');
+  const [ktpError, setKtpError] = useState<string | null>(null);
+  const ktpPeriodKey = `${ktpPeriod.year}-${String(ktpPeriod.month).padStart(2, '0')}`;
+  const ktpLoading = activeSheet === 'ktp_kk' && ktpLoadedPeriodKey !== ktpPeriodKey;
+
+  useEffect(() => {
+    if (activeSheet !== 'ktp_kk') return;
+    const controller = new AbortController();
+    const qs = new URLSearchParams({
+      year: String(ktpPeriod.year),
+      month: String(ktpPeriod.month),
+    });
+    fetch(`/api/simrs/ktp-kk?${qs.toString()}`, {
+      cache: 'no-store',
+      signal: controller.signal,
+    })
+      .then((res) => res.json())
+      .then(
+        (json: {
+          ok?: boolean;
+          data?: SimrsKtpKkReportPayload;
+          error?: string;
+        }) => {
+          if (controller.signal.aborted) return;
+          if (json.ok && json.data) {
+            setKtpPayload(json.data);
+            setKtpError(null);
+          } else {
+            setKtpError(json.error || 'Gagal memuat data pasien KTP/KK dari SIMRS.');
+          }
+          setKtpLoadedPeriodKey(ktpPeriodKey);
+        }
+      )
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setKtpError('Tidak dapat menghubungi server API KTP/KK SIMRS.');
+          setKtpLoadedPeriodKey(ktpPeriodKey);
+        }
+      });
+
+    return () => controller.abort();
+  }, [activeSheet, ktpPeriod.year, ktpPeriod.month, ktpPeriodKey]);
+
+  const ktpAllRows = useMemo(() => ktpPayload?.rows ?? [], [ktpPayload]);
+  const ktpAllSummary = useMemo(
+    () => summarizeKtpKkRows(ktpAllRows),
+    [ktpAllRows]
+  );
+  const ktpFilteredRows = useMemo(
+    () =>
+      ktpFilter === 'all'
+        ? ktpAllRows
+        : ktpAllRows.filter((r) => r.layanan === ktpFilter),
+    [ktpAllRows, ktpFilter]
+  );
+  const ktpFilteredSummary = useMemo(
+    () => summarizeKtpKkRows(ktpFilteredRows),
+    [ktpFilteredRows]
+  );
+  const ktpKeteranganMap = useMemo(
+    () => ktpKkKeterangan ?? {},
+    [ktpKkKeterangan]
   );
 
   useEffect(() => {
@@ -186,132 +283,6 @@ export default function VisitReportsView({
     }
   }
 
-  function handleExportActiveSheetCsv() {
-    if (activeSheet === 'kunjungan_rajal_ranap') {
-      const headers = [
-        'NO',
-        'POLI',
-        'KTP KK',
-        'TUNAI',
-        'BPJS',
-        'BANKESOS',
-        'PROGNAS TCM',
-        'JAMINAN',
-        'KETENAGA KERJAAN',
-        'JAMINAN THL',
-        'JASA RAHARJA',
-        'MCU HAJI',
-        'JUMLAH',
-        'LAKI-LAKI',
-        'PEREMPUAN',
-        'LAMA',
-        'BARU',
-      ];
-      const rows: (string | number)[][] = [
-        ...rajalRows.map((r) => [
-          r.no,
-          r.label,
-          r.ktpKk,
-          r.tunai,
-          r.bpjs,
-          r.bankesos,
-          r.prognasTcm,
-          r.jaminan,
-          r.ketenagaKerjaan,
-          r.jaminanThl,
-          r.jasaRaharja,
-          r.mcuHaji,
-          calculateVisitReportRowTotal(r),
-          r.lakiLaki,
-          r.perempuan,
-          r.lama,
-          r.baru,
-        ]),
-        [
-          '',
-          'JUMLAH RAJAL',
-          rajalTotals.ktpKk,
-          rajalTotals.tunai,
-          rajalTotals.bpjs,
-          rajalTotals.bankesos,
-          rajalTotals.prognasTcm,
-          rajalTotals.jaminan,
-          rajalTotals.ketenagaKerjaan,
-          rajalTotals.jaminanThl,
-          rajalTotals.jasaRaharja,
-          rajalTotals.mcuHaji,
-          rajalTotals.jumlah,
-          rajalTotals.lakiLaki,
-          rajalTotals.perempuan,
-          rajalTotals.lama,
-          rajalTotals.baru,
-        ],
-        ...ranapRows.map((r) => [
-          r.no,
-          r.label,
-          r.ktpKk,
-          r.tunai,
-          r.bpjs,
-          r.bankesos,
-          r.prognasTcm,
-          r.jaminan,
-          r.ketenagaKerjaan,
-          r.jaminanThl,
-          r.jasaRaharja,
-          r.mcuHaji,
-          calculateVisitReportRowTotal(r),
-          r.lakiLaki,
-          r.perempuan,
-          r.lama,
-          r.baru,
-        ]),
-      ];
-      const csv = buildCsvContent(headers, rows);
-      const slug = data.kunjunganBulanLabel.toLowerCase().replace(/\s+/g, '-');
-      onExportCsv(
-        `laporan-kunjungan-rajal-ranap-${slug}.csv`,
-        csv,
-        'Laporan Kunjungan Rawat Jalan & Rawat Inap (.csv) berhasil diunduh.'
-      );
-    } else {
-      const headers = [
-        'NO',
-        'BULAN',
-        'DALAM KOTA (LAKI-LAKI)',
-        'DALAM KOTA (PEREMPUAN)',
-        'LUAR KOTA (LAKI-LAKI)',
-        'LUAR KOTA (PEREMPUAN)',
-        'TOTAL',
-      ];
-      const rows: (string | number)[][] = [
-        ...data.kotaLuarKotaRows.map((r) => [
-          r.no,
-          r.bulan,
-          r.dalamKotaL,
-          r.dalamKotaP,
-          r.luarKotaL,
-          r.luarKotaP,
-          calculateCityVisitRowTotal(r),
-        ]),
-        [
-          '',
-          'TOTAL',
-          cityTotals.dalamKotaL,
-          cityTotals.dalamKotaP,
-          cityTotals.luarKotaL,
-          cityTotals.luarKotaP,
-          cityTotals.total,
-        ],
-      ];
-      const csv = buildCsvContent(headers, rows);
-      onExportCsv(
-        `laporan-pasien-rajal-kota-luar-kota-${data.kotaLuarKotaYear}.csv`,
-        csv,
-        'Laporan Pasien Rawat Jalan Kota & Luar Kota (.csv) berhasil diunduh.'
-      );
-    }
-  }
-
   const thBlue =
     'border border-white/35 bg-[#02499C] px-0.5 sm:px-1 py-1.5 sm:py-2 text-center text-[8.5px] sm:text-[9.5px] xl:text-[10.5px] leading-tight font-bold tracking-tight text-white uppercase select-none align-middle';
   const tdNumCell =
@@ -347,7 +318,9 @@ export default function VisitReportsView({
               <span className="tabular-nums">
                 {activeSheet === 'kunjungan_rajal_ranap'
                   ? formatTitleCaseMonthYear(data.kunjunganBulanLabel)
-                  : `Tahun ${data.kotaLuarKotaYear}`}
+                  : activeSheet === 'ktp_kk'
+                    ? `${MONTH_NAMES_ID[ktpPeriod.month - 1] ?? ''} ${ktpPeriod.year}`
+                    : `Tahun ${data.kotaLuarKotaYear}`}
               </span>
               <ChevronDown
                 className={`h-3.5 w-3.5 text-white/90 transition-transform ${
@@ -427,6 +400,61 @@ export default function VisitReportsView({
                       })}
                     </div>
                   </>
+                ) : activeSheet === 'ktp_kk' ? (
+                  <>
+                    <div className="mb-3 flex items-center justify-between rounded-xl bg-white/80 px-2.5 py-1.5 border border-[#02499C]/10">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setKtpPeriod((prev) => ({ ...prev, year: prev.year - 1 }))
+                        }
+                        aria-label="Tahun sebelumnya"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#000000] hover:bg-[#02499C]/10 hover:text-[#02499C] transition-colors cursor-pointer"
+                      >
+                        <ChevronLeft className="h-4 w-4" />
+                      </button>
+                      <span className="font-heading text-xs font-bold text-[#000000] tabular-nums">
+                        Tahun {ktpPeriod.year}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setKtpPeriod((prev) => ({ ...prev, year: prev.year + 1 }))
+                        }
+                        aria-label="Tahun berikutnya"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[#000000] hover:bg-[#02499C]/10 hover:text-[#02499C] transition-colors cursor-pointer"
+                      >
+                        <ChevronRight className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <p className="mb-1.5 px-1 text-[10px] font-bold uppercase tracking-wider text-[#5C647D]">
+                      Pilih Bulan Laporan KTP/KK
+                    </p>
+                    <div className="grid grid-cols-4 gap-1.5">
+                      {MONTH_SHORT_NAMES_ID.map((mLabel, idx) => {
+                        const mNum = idx + 1;
+                        const active = ktpPeriod.month === mNum;
+                        return (
+                          <button
+                            key={mLabel}
+                            type="button"
+                            onClick={() => {
+                              setKtpPeriod((prev) => ({ ...prev, month: mNum }));
+                              setPeriodOpen(false);
+                            }}
+                            className={`rounded-lg py-1.5 text-[11px] font-bold transition-all cursor-pointer ${
+                              active
+                                ? 'btn-blue-3d text-white'
+                                : 'bg-white/75 text-[#000000] hover:bg-white hover:text-[#02499C]'
+                            }`}
+                          >
+                            {mLabel}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
                 ) : (
                   <>
                     <p className="mb-2 px-1 text-[10px] font-bold uppercase tracking-wider text-[#5C647D]">
@@ -469,24 +497,6 @@ export default function VisitReportsView({
               </div>
             )}
           </div>
-
-          <button
-            type="button"
-            onClick={handleExportActiveSheetCsv}
-            className="neu-pill-3d inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-[#000000] hover:text-[#02499C] cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5 text-[#02499C]" aria-hidden="true" />
-            <span>Unduh CSV</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="neu-pill-3d inline-flex items-center gap-1.5 rounded-full px-3.5 py-2 text-xs font-semibold text-[#000000] hover:text-[#02499C] cursor-pointer"
-          >
-            <Printer className="h-3.5 w-3.5 text-[#02499C]" aria-hidden="true" />
-            <span>Cetak</span>
-          </button>
         </div>
       </div>
 
@@ -723,7 +733,7 @@ export default function VisitReportsView({
                 </tbody>
               </table>
             </div>
-          ) : (
+          ) : activeSheet === 'kota_luar_kota' ? (
             <div className="w-full bg-white text-black">
               {/* Top Title Banner with Royal Blue Highlight Line */}
               <div className="text-center pb-2">
@@ -868,6 +878,289 @@ export default function VisitReportsView({
                   </tr>
                 </tbody>
               </table>
+            </div>
+          ) : (
+            <div className="w-full bg-white text-black">
+              {/* Top Title Banner with Top-Right Service Filter (Ranap / Rajal) */}
+              <div className="border-b-2 border-[#02499C] pb-2 mb-2 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-xs sm:text-[13px] font-bold tracking-wide text-black uppercase">
+                    LAPORAN PASIEN{' '}
+                    {ktpFilter === 'ranap'
+                      ? 'RAWAT INAP'
+                      : ktpFilter === 'rajal'
+                        ? 'RAWAT JALAN'
+                        : 'RANAP & RAJAL'}{' '}
+                    KTP/KK BULAN{' '}
+                    {(MONTH_NAMES_ID[ktpPeriod.month - 1] ?? '').toUpperCase()}{' '}
+                    {ktpPeriod.year}
+                  </h2>
+                  {ktpPayload?.offline && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-[#FDB0DC] bg-[#FFF0F7] px-2 py-0.5 text-[10px] font-bold text-black">
+                      <WifiOff className="h-3 w-3" aria-hidden="true" />
+                      Cache Offline
+                    </span>
+                  )}
+                </div>
+
+                {/* Tombol Filter Ranap / Rajal di Pojok Kanan Atas Tabel */}
+                <div
+                  role="group"
+                  aria-label="Filter pasien Ranap atau Rajal KTP/KK"
+                  className="no-print inline-flex items-center gap-1 rounded-full border border-[#C8D8EC] bg-[#EEF3F9] p-1 self-end sm:self-auto shrink-0"
+                >
+                  {(
+                    [
+                      {
+                        id: 'all' as const,
+                        label: 'Semua',
+                        count: ktpAllSummary.totalPatients,
+                      },
+                      {
+                        id: 'ranap' as const,
+                        label: 'Ranap',
+                        count: ktpAllSummary.ranapCount,
+                      },
+                      {
+                        id: 'rajal' as const,
+                        label: 'Rajal',
+                        count: ktpAllSummary.rajalCount,
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const active = ktpFilter === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => setKtpFilter(opt.id)}
+                        className={`rounded-full px-3 py-1 text-[11px] font-bold transition-all cursor-pointer tabular-nums ${
+                          active
+                            ? 'bg-[#02499C] text-white shadow-xs'
+                            : 'text-[#395578] hover:bg-white hover:text-[#02499C]'
+                        }`}
+                      >
+                        {opt.label} ({opt.count})
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {ktpError && (
+                <div className="mb-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800">
+                  {ktpError}
+                </div>
+              )}
+
+              <div className="overflow-x-auto">
+                <table
+                  aria-label={`Laporan Pasien ${ktpFilter === 'ranap' ? 'Ranap' : ktpFilter === 'rajal' ? 'Rajal' : 'Ranap dan Rajal'} KTP/KK`}
+                  className="w-full min-w-[880px] border-collapse border border-black table-fixed text-[9.5px] xl:text-[10.5px]"
+                >
+                  <colgroup>
+                    <col className="w-[2.8%]" />
+                    <col className="w-[7.8%]" />
+                    <col className="w-[4.7%]" />
+                    <col className="w-[9.8%]" />
+                    <col className="w-[14.5%]" />
+                    <col className="w-[7.0%]" />
+                    <col className="w-[7.0%]" />
+                    <col className="w-[8.2%]" />
+                    <col className="w-[4.5%]" />
+                    <col className="w-[10.2%]" />
+                    <col className="w-[9.0%]" />
+                    <col className="w-[14.5%]" />
+                  </colgroup>
+                  <thead>
+                    <tr>
+                      <th className={thBlue}>NO</th>
+                      <th className={thBlue}>NO. RAWAT</th>
+                      <th className={thBlue}>NO. RM</th>
+                      <th className={thBlue}>NAMA PASIEN</th>
+                      <th className={thBlue}>ALAMAT</th>
+                      <th className={thBlue}>TANGGAL &amp; JAM MASUK</th>
+                      <th className={thBlue}>TANGGAL &amp; JAM KELUAR</th>
+                      <th className={thBlue}>TOTAL BIAYA</th>
+                      <th className={thBlue}>LAMA RAWAT</th>
+                      <th className={thBlue}>DIAGNOSA</th>
+                      <th className={thBlue}>NAMA DPJP</th>
+                      <th className={thBlue}>KETERANGAN</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {ktpLoading && !ktpPayload ? (
+                      <tr>
+                        <td
+                          colSpan={12}
+                          className="border border-black px-4 py-10 text-center text-xs text-[#475569]"
+                        >
+                          <span className="inline-flex items-center gap-2 font-semibold">
+                            <Loader2 className="h-4 w-4 animate-spin text-[#02499C]" />
+                            Memuat data pasien Ranap &amp; Rajal KTP/KK dari SIMRS...
+                          </span>
+                        </td>
+                      </tr>
+                    ) : ktpFilteredRows.length === 0 ? (
+                      <tr>
+                        <td
+                          colSpan={12}
+                          className="border border-black px-4 py-10 text-center text-xs text-[#64748B]"
+                        >
+                          Tidak ada pasien{' '}
+                          {ktpFilter === 'ranap'
+                            ? 'Rawat Inap'
+                            : ktpFilter === 'rajal'
+                              ? 'Rawat Jalan'
+                              : 'Ranap / Rajal'}{' '}
+                          dengan penjamin KTP/KK pada bulan{' '}
+                          {MONTH_NAMES_ID[ktpPeriod.month - 1]} {ktpPeriod.year}.
+                        </td>
+                      </tr>
+                    ) : (
+                      ktpFilteredRows.map((row, idx) => {
+                        const zebraBg = idx % 2 === 1 ? 'bg-[#F4F8FF]' : 'bg-white';
+                        const noteKey = getKtpKkNoteKey(row.layanan, row.noRawat);
+                        const noteValue = ktpKeteranganMap[noteKey] ?? '';
+                        return (
+                          <tr key={`${row.layanan}-${row.noRawat}`} className={zebraBg}>
+                            <td className="border border-black px-1 py-1.5 text-center font-mono font-semibold text-black tabular-nums align-middle">
+                              {idx + 1}
+                            </td>
+                            <td className="overflow-hidden border border-black px-1 py-1.5 text-center font-mono text-[9.5px] xl:text-[10.5px] font-bold text-[#02499C] break-words [overflow-wrap:anywhere] align-middle">
+                              <div>{renderSlashBreakableText(row.noRawat)}</div>
+                              {ktpFilter === 'all' && (
+                                <span
+                                  className={`mt-0.5 inline-block rounded px-1.5 py-0.2 text-[8.5px] font-bold uppercase ${
+                                    row.layanan === 'ranap'
+                                      ? 'bg-[#02499C] text-white'
+                                      : 'bg-[#FDB0DC]/45 text-black'
+                                  }`}
+                                >
+                                  {row.layanan === 'ranap' ? 'Ranap' : 'Rajal'}
+                                </span>
+                              )}
+                            </td>
+                            <td className="overflow-hidden border border-black px-1 py-1.5 text-center font-mono font-bold text-black tabular-nums break-words [overflow-wrap:anywhere] align-middle">
+                              {renderSlashBreakableText(row.noRM)}
+                            </td>
+                            <td className="overflow-hidden border border-black px-1.5 xl:px-2 py-1.5 text-left font-bold text-black break-words [overflow-wrap:anywhere] align-middle">
+                              {row.namaPasien}
+                            </td>
+                            <td className="overflow-hidden border border-black px-1.5 xl:px-2 py-1.5 text-left text-[9.5px] xl:text-[10.5px] leading-snug text-black break-words [overflow-wrap:anywhere] align-middle">
+                              {row.alamat}
+                            </td>
+                            <td className="border border-black px-1 py-1.5 text-center font-mono text-[9px] xl:text-[10px] text-black tabular-nums align-middle">
+                              <div>{row.tglMasuk || '-'}</div>
+                              <div className="text-[8.5px] xl:text-[9.5px] text-[#475569]">
+                                {row.jamMasuk || '-'}
+                              </div>
+                            </td>
+                            <td className="border border-black px-1 py-1.5 text-center font-mono text-[9px] xl:text-[10px] text-black tabular-nums align-middle">
+                              {row.tglKeluar ? (
+                                <>
+                                  <div>{row.tglKeluar}</div>
+                                  <div className="text-[8.5px] xl:text-[9.5px] text-[#475569]">
+                                    {row.jamKeluar || '-'}
+                                  </div>
+                                </>
+                              ) : row.layanan === 'ranap' ? (
+                                <span className="inline-block rounded bg-amber-100 px-1 py-0.5 text-[8.5px] xl:text-[9px] font-sans font-bold text-amber-900">
+                                  Masih Dirawat
+                                </span>
+                              ) : (
+                                '-'
+                              )}
+                            </td>
+                            <td className="border border-black px-1.5 py-1.5 text-right font-mono text-[9.5px] xl:text-[10px] font-bold text-black tabular-nums whitespace-nowrap align-middle">
+                              {formatRupiahId(row.totalBiaya)}
+                            </td>
+                            <td className="border border-black px-1 py-1.5 text-center font-mono font-semibold text-black tabular-nums align-middle">
+                              {row.layanan === 'ranap' && row.lamaRawat !== null
+                                ? `${row.lamaRawat} Hari`
+                                : '-'}
+                            </td>
+                            <td className="overflow-hidden border border-black px-1.5 xl:px-2 py-1.5 text-left text-[9.5px] xl:text-[10.5px] leading-snug text-black break-words [overflow-wrap:anywhere] align-middle">
+                              {row.diagnosaKode ? (
+                                <>
+                                  <div className="font-mono font-bold text-[#02499C]">
+                                    {row.diagnosaKode}
+                                  </div>
+                                  {row.diagnosaNama && (
+                                    <div className="text-[9px] xl:text-[10px] text-black">
+                                      {row.diagnosaNama}
+                                    </div>
+                                  )}
+                                </>
+                              ) : (
+                                row.diagnosa || '-'
+                              )}
+                            </td>
+                            <td className="overflow-hidden border border-black px-1.5 xl:px-2 py-1.5 text-left text-[9.5px] xl:text-[10.5px] leading-snug text-black break-words [overflow-wrap:anywhere] align-middle">
+                              {row.namaDpjp}
+                            </td>
+                            <td className="overflow-hidden border border-black p-0 text-left align-middle hover:bg-[#F3F7FF] focus-within:bg-[#E8F0FE]">
+                              <div className="relative grid min-h-[30px] w-full items-center">
+                                <div
+                                  aria-hidden="true"
+                                  className="invisible min-h-[30px] whitespace-pre-wrap break-words [overflow-wrap:anywhere] px-1.5 xl:px-2 py-1.5 text-[9.5px] xl:text-[10.5px] leading-snug"
+                                >
+                                  {noteValue ? `${noteValue} ` : ' '}
+                                </div>
+                                <textarea
+                                  rows={1}
+                                  value={noteValue}
+                                  placeholder="Isi..."
+                                  aria-label={`Keterangan ${row.namaPasien} (${row.noRawat})`}
+                                  onChange={(e) =>
+                                    onUpdateKtpKkKeterangan?.(
+                                      noteKey,
+                                      e.target.value
+                                    )
+                                  }
+                                  className="no-print absolute inset-0 h-full w-full resize-none overflow-hidden whitespace-pre-wrap break-words [overflow-wrap:anywhere] bg-transparent px-1.5 xl:px-2 py-1.5 text-left text-[9.5px] xl:text-[10.5px] leading-snug text-black placeholder:text-[#94A3B8] focus:bg-[#E8F0FE] focus:outline-none"
+                                />
+                                <span className="hidden print:block whitespace-pre-wrap break-words [overflow-wrap:anywhere] px-1.5 xl:px-2 py-1.5 text-left text-[9.5px] xl:text-[10.5px] leading-snug text-black">
+                                  {noteValue}
+                                </span>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                  {ktpFilteredRows.length > 0 && (
+                    <tfoot>
+                      <tr>
+                        <td
+                          colSpan={7}
+                          className="border border-black bg-[#E5EDF5] px-3 py-1.5 text-center text-[10px] xl:text-[11px] font-extrabold text-black uppercase"
+                        >
+                          TOTAL KESELURUHAN ({ktpFilteredSummary.totalPatients}{' '}
+                          PASIEN{' '}
+                          {ktpFilter === 'ranap'
+                            ? 'RANAP'
+                            : ktpFilter === 'rajal'
+                              ? 'RAJAL'
+                              : 'RANAP & RAJAL'}{' '}
+                          KTP/KK)
+                        </td>
+                        <td className="border border-black bg-[#E5EDF5] px-1.5 py-1.5 text-right font-mono text-[9.5px] xl:text-[10px] font-extrabold text-[#02499C] tabular-nums whitespace-nowrap">
+                          {formatRupiahId(ktpFilteredSummary.totalBiaya)}
+                        </td>
+                        <td className="border border-black bg-[#E5EDF5] px-1 py-1.5 text-center font-mono text-[10px] xl:text-[11px] font-extrabold text-black tabular-nums">
+                          {ktpFilter !== 'rajal' && ktpFilteredSummary.totalLamaRawat > 0
+                            ? `${ktpFilteredSummary.totalLamaRawat} Hari`
+                            : '-'}
+                        </td>
+                        <td colSpan={3} className="border border-black bg-[#E5EDF5] px-2 py-1.5" />
+                      </tr>
+                    </tfoot>
+                  )}
+                </table>
+              </div>
             </div>
           )}
         </div>

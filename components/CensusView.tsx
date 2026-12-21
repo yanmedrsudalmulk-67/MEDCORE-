@@ -544,9 +544,20 @@ export default function CensusView({
     if (Number.isNaN(parsed)) return;
     const nextSheet: DailyCensusSheet = {
       ...currentSheet,
-      [field]: parsed,
+      [field]: Math.max(0, Math.round(parsed)),
     };
     onSaveSheet(nextSheet, 'Memperbarui angka rekapitulasi sensus harian', true);
+  }
+
+  function handlePasienSebelumnyaTotalChange(rawValue: string) {
+    const parsed = rawValue === '' || rawValue === '-' ? 0 : Number(rawValue);
+    if (Number.isNaN(parsed)) return;
+    const nextSheet: DailyCensusSheet = {
+      ...currentSheet,
+      pasienSebelumnyaL: Math.max(0, Math.round(parsed)),
+      pasienSebelumnyaP: 0,
+    };
+    onSaveSheet(nextSheet, 'Memperbarui jumlah pasien sebelumnya', true);
   }
 
   // Exact original crisp Excel styling with Cobalt Royal Blue section title bars
@@ -2112,12 +2123,12 @@ export default function CensusView({
           </div>
 
           {/* =================================================================== */}
-          {/* BAND 3: REKAPITULASI (ROWS 1..15) | KETERANGAN & CATATAN            */}
+          {/* BAND 3: REKAPITULASI (ROWS 1..10 + a/b/c) | KETERANGAN & CATATAN    */}
           {/* =================================================================== */}
           <div className="mt-2.5 flex items-start gap-6">
-            {/* Left: REKAPITULASI TABLE (46.2% fluid full-fit) */}
-            <div className="w-[46.2%] min-w-[460px] shrink-0">
-              <div className="border border-b-0 border-black bg-[#02499C] py-1 text-center font-bold text-[10px] text-white uppercase">
+            {/* Left: REKAPITULASI TABLE matching reference layout */}
+            <div className="w-[46.2%] min-w-[420px] shrink-0">
+              <div className="border border-b-0 border-black bg-[#02499C] py-1 text-center font-bold text-[10.5px] tracking-wide text-white uppercase">
                 REKAPITULASI
               </div>
               <table
@@ -2125,321 +2136,139 @@ export default function CensusView({
                 className="w-full border-collapse border border-black table-fixed"
               >
                 <colgroup>
-                  <col className="w-[5.75%]" />
-                  <col className="w-[27.92%]" />
-                  <col className="w-[8.12%]" />
-                  <col className="w-[6.43%]" />
-                  <col className="w-[6.43%]" />
-                  <col className="w-[9.81%]" />
-                  <col className="w-[7.78%]" />
-                  <col className="w-[7.78%]" />
-                  <col className="w-[4.74%]" />
-                  <col className="w-[4.74%]" />
-                  <col className="w-[4.74%]" />
-                  <col className="w-[5.76%]" />
+                  <col className="w-[9%]" />
+                  <col className="w-[65%]" />
+                  <col className="w-[26%]" />
                 </colgroup>
-                <thead>
-                  <tr>
-                    <th className={thClass}>NO</th>
-                    <th colSpan={5} className={thClass}>
-                      KETERANGAN
-                    </th>
-                    <th className={thClass}>L</th>
-                    <th className={thClass}>P</th>
-                    <th
-                      colSpan={4}
-                      rowSpan={6}
-                      className="border border-black bg-[#D9D9D9]"
-                    />
-                  </tr>
-                </thead>
                 <tbody>
-                  {/* Row 1: PASIEN SEHARI SEBELUMNYA (Editable inline) */}
-                  <tr>
+                  {/* Row 1: JML Pasien Sebelumnya (Editable inline) */}
+                  <tr className="bg-white">
                     <td className={tdTotalClass}>1</td>
-                    <td
-                      colSpan={5}
-                      className="border border-black px-2 py-0.5 font-bold text-[10px]"
-                    >
-                      PASIEN SEHARI SEBELUMNYA
+                    <td className="border border-black px-2 py-1 text-left text-[10.5px] font-medium text-black">
+                      JML Pasien Sebelumnya
                     </td>
                     <td className={tdInputCell}>
                       <input
                         type="number"
-                        aria-label="Pasien Sehari Sebelumnya Laki-laki"
-                        value={currentSheet.pasienSebelumnyaL}
+                        min={0}
+                        aria-label="JML Pasien Sebelumnya"
+                        value={Math.max(0, summary.recap.sebelumnyaTotal)}
                         onChange={(e) =>
-                          handleMetaNumberChange(
-                            'pasienSebelumnyaL',
-                            e.target.value
-                          )
+                          handlePasienSebelumnyaTotalChange(e.target.value)
                         }
-                        className="w-full bg-transparent text-center font-bold font-mono text-[10px] text-black focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
-                      />
-                    </td>
-                    <td className={tdInputCell}>
-                      <input
-                        type="number"
-                        aria-label="Pasien Sehari Sebelumnya Perempuan"
-                        value={currentSheet.pasienSebelumnyaP}
-                        onChange={(e) =>
-                          handleMetaNumberChange(
-                            'pasienSebelumnyaP',
-                            e.target.value
-                          )
-                        }
-                        className="w-full bg-transparent text-center font-bold font-mono text-[10px] text-black focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        className="h-full w-full bg-transparent text-center font-mono text-[11px] font-bold text-black tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       />
                     </td>
                   </tr>
 
-                  {/* Row 2: PASIEN MASUK DALAM 24 JAM TERAKHIR */}
-                  <tr>
+                  {/* Row 2: JML Pasien Masuk Perawatan */}
+                  <tr className="bg-white">
                     <td className={tdTotalClass}>2</td>
-                    <td
-                      colSpan={5}
-                      className="border border-black px-2 py-0.5 font-bold text-[10px]"
-                    >
-                      PASIEN MASUK DALAM 24 JAM TERAKHIR
+                    <td className="border border-black px-2 py-1 text-left text-[10.5px] font-medium text-black">
+                      JML Pasien Masuk Perawatan
                     </td>
-                    <td className={tdTotalClass}>{summary.recap.masukL}</td>
-                    <td className={tdTotalClass}>{summary.recap.masukP}</td>
+                    <td className={`${tdTotalClass} text-[11px]`}>
+                      {summary.recap.masukTotal}
+                    </td>
                   </tr>
 
-                  {/* Row 3: PASIEN PINDAH DARI RUANG LAIN */}
-                  <tr>
+                  {/* Row 3: JML Pasien Pindahan */}
+                  <tr className="bg-white">
                     <td className={tdTotalClass}>3</td>
-                    <td
-                      colSpan={5}
-                      className="border border-black px-2 py-0.5 font-bold text-[10px]"
-                    >
-                      PASIEN PINDAH DARI RUANG LAIN
+                    <td className="border border-black px-2 py-1 text-left text-[10.5px] font-medium text-black">
+                      JML Pasien Pindahan
                     </td>
-                    <td className={tdTotalClass}>{summary.recap.pindahanL}</td>
-                    <td className={tdTotalClass}>{summary.recap.pindahanP}</td>
+                    <td className={`${tdTotalClass} text-[11px]`}>
+                      {summary.recap.pindahanTotal}
+                    </td>
                   </tr>
 
-                  {/* Row 4: JUMLAH 1+2+3 */}
-                  <tr>
-                    <td className={tdTotalClass}>4</td>
-                    <td
-                      colSpan={5}
-                      className="border border-black px-2 py-0.5 font-bold text-[10px]"
-                    >
-                      JUMLAH 1+2+3
+                  {/* Row 4: JML Pasien ( 1+2+3 ) */}
+                  <tr className="bg-[#EEF4FF]">
+                    <td className={`${tdTotalClass} bg-[#EEF4FF]`}>4</td>
+                    <td className="border border-black px-2 py-1 text-left text-[10.5px] font-bold text-black">
+                      JML Pasien ( 1+2+3 )
                     </td>
-                    <td className={tdTotalClass}>{summary.recap.jumlah123L}</td>
-                    <td className={tdTotalClass}>{summary.recap.jumlah123P}</td>
+                    <td className={`${tdTotalClass} bg-[#EEF4FF] text-[11px] text-[#02499C]`}>
+                      {summary.recap.jumlah123Total}
+                    </td>
                   </tr>
 
-                  {/* Row 5: LAMA DIRAWAT (LOS) */}
-                  <tr>
+                  {/* Row 5: JML Pasien Keluar Hidup */}
+                  <tr className="bg-white">
                     <td className={tdTotalClass}>5</td>
-                    <td
-                      colSpan={5}
-                      className="border border-black px-2 py-0.5 font-bold text-[10px]"
-                    >
-                      LAMA DIRAWAT (LOS)
+                    <td className="border border-black px-2 py-1 text-left text-[10.5px] font-medium text-black">
+                      JML Pasien Keluar Hidup
                     </td>
-                    <td colSpan={2} className={tdTotalClass}>
-                      {summary.recap.totalLos}
+                    <td className={`${tdTotalClass} text-[11px]`}>
+                      {summary.recap.keluarHidupTotal}
                     </td>
                   </tr>
 
-                  {/* Sub-header for Rows 6..9 */}
-                  <tr>
-                    <td className="border border-black" />
-                    <td colSpan={5} className="border border-black" />
-                    <td className={thClass}>L</td>
-                    <td className={thClass}>P</td>
-                    <td className={thClass}>B</td>
-                    <td className={thClass}>K</td>
-                    <td className={thClass}>T</td>
-                    <td className={thClass}>THL</td>
-                  </tr>
-
-                  {/* Row 6: PASIEN KELUAR HIDUP */}
-                  <tr>
+                  {/* Row 6: JML Pasien Dipindahkan ke Lantai lain */}
+                  <tr className="bg-white">
                     <td className={tdTotalClass}>6</td>
-                    <td
-                      colSpan={5}
-                      className="border border-black px-2 py-0.5 font-bold text-[10px]"
-                    >
-                      PASIEN KELUAR HIDUP
+                    <td className="border border-black px-2 py-1 text-left text-[10.5px] font-medium text-black">
+                      JML Pasien Dipindahkan ke Lantai lain
                     </td>
-                    <td className={tdTotalClass}>
-                      {summary.recap.keluarHidupL}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.recap.keluarHidupP}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.recap.keluarHidupB}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.recap.keluarHidupK}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.recap.keluarHidupT}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.recap.keluarHidupTHL}
+                    <td className={`${tdTotalClass} text-[11px]`}>
+                      {summary.recap.dipindahkanTotal}
                     </td>
                   </tr>
 
-                  {/* Row 7: PASIEN DIPINDAHKAN KE RUANG LAIN */}
-                  <tr>
+                  {/* Row 7: JML Pasien Meninggal */}
+                  <tr className="bg-white">
                     <td className={tdTotalClass}>7</td>
-                    <td
-                      colSpan={5}
-                      className="border border-black px-2 py-0.5 font-bold text-[10px]"
-                    >
-                      PASIEN DIPINDAHKAN KE RUANG LAIN
+                    <td className="border border-black px-2 py-1 text-left text-[10.5px] font-medium text-black">
+                      JML Pasien Meninggal
                     </td>
-                    <td className={tdTotalClass}>
-                      {summary.recap.dipindahkanL}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.recap.dipindahkanP}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.recap.dipindahkanB}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.recap.dipindahkanK}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.recap.dipindahkanT}
-                    </td>
-                    <td className={tdTotalClass}>
-                      {summary.recap.dipindahkanTHL}
+                    <td className={`${tdTotalClass} text-[11px]`}>
+                      {summary.recap.meninggalTotal}
                     </td>
                   </tr>
 
-                  {/* Row 8: PASIEN MENINGGAL DUNIA */}
-                  <tr>
-                    <td className={tdTotalClass}>8</td>
-                    <td
-                      colSpan={5}
-                      className="border border-black px-2 py-0.5 font-bold text-[10px]"
-                    >
-                      PASIEN MENINGGAL DUNIA
+                  {/* Row 8: JML ( 5+6+7 ) */}
+                  <tr className="bg-[#EEF4FF]">
+                    <td className={`${tdTotalClass} bg-[#EEF4FF]`}>8</td>
+                    <td className="border border-black px-2 py-1 text-left text-[10.5px] font-bold text-black">
+                      JML ( 5+6+7 )
                     </td>
-                    <td className={tdTotalClass}>{summary.recap.meninggalL}</td>
-                    <td className={tdTotalClass}>{summary.recap.meninggalP}</td>
-                    <td className={tdTotalClass}>{summary.recap.meninggalB}</td>
-                    <td className={tdTotalClass}>{summary.recap.meninggalK}</td>
-                    <td className={tdTotalClass}>{summary.recap.meninggalT}</td>
-                    <td className={tdTotalClass}>
-                      {summary.recap.meninggalTHL}
+                    <td className={`${tdTotalClass} bg-[#EEF4FF] text-[11px] text-[#02499C]`}>
+                      {summary.recap.jumlah567Total}
                     </td>
                   </tr>
 
-                  {/* Row 9: JUMLAH 6+7+8 */}
-                  <tr>
-                    <td className={tdTotalClass}>9</td>
-                    <td
-                      colSpan={5}
-                      className="border border-black px-2 py-0.5 font-bold text-[10px]"
-                    >
-                      JUMLAH 6+7+8
+                  {/* Row 9: Jumlah Sisa Pasien Jam 24.00 ( 4 - 8 ) */}
+                  <tr className="bg-[#E5EDF5]">
+                    <td className={`${tdTotalClass} bg-[#E5EDF5]`}>9</td>
+                    <td className="border border-black px-2 py-1 text-left text-[10.5px] font-extrabold text-black">
+                      Jumlah Sisa Pasien Jam 24.00 ( 4 - 8 )
                     </td>
-                    <td className={tdTotalClass}>{summary.recap.jumlah678L}</td>
-                    <td className={tdTotalClass}>{summary.recap.jumlah678P}</td>
-                    <td className={tdTotalClass}>{summary.recap.jumlah678B}</td>
-                    <td className={tdTotalClass}>{summary.recap.jumlah678K}</td>
-                    <td className={tdTotalClass}>{summary.recap.jumlah678T}</td>
-                    <td className={tdTotalClass}>
-                      {summary.recap.jumlah678THL}
+                    <td className={`${tdTotalClass} bg-[#E5EDF5] text-[11px] font-extrabold text-[#02499C]`}>
+                      {summary.recap.sisaTotal}
                     </td>
                   </tr>
 
-                  {/* Row 10: SISA PASIEN YG DIRAWAT DALAM 24 JAM */}
-                  <tr>
-                    <td className={tdTotalClass}>10</td>
-                    <td
-                      colSpan={5}
-                      className="border border-black px-2 py-0.5 font-bold text-[10px]"
-                    >
-                      SISA PASIEN YG DIRAWAT DALAM 24 JAM
+                  {/* Row 10: Keterangan */}
+                  <tr className="bg-[#F8FAFC]">
+                    <td className={`${tdTotalClass} bg-[#F8FAFC] font-extrabold`}>10</td>
+                    <td className="border border-black px-2 py-1 text-center text-[10.5px] font-extrabold text-black">
+                      Keterangan
                     </td>
-                    <td className={tdTotalClass}>{summary.recap.sisaL}</td>
-                    <td className={tdTotalClass}>{summary.recap.sisaP}</td>
-                    <td
-                      colSpan={4}
-                      className="border border-black bg-[#D9D9D9]"
-                    />
+                    <td className="border border-black bg-[#F8FAFC]" />
                   </tr>
 
-                  {/* Row 11: KELAS (2 physical rows) */}
-                  <tr>
-                    <td rowSpan={2} className={tdTotalClass}>
-                      11
+                  {/* Row a.: Kamar yang tersedia (Editable inline) */}
+                  <tr className="bg-white">
+                    <td className={tdTotalClass}>a.</td>
+                    <td className="border border-black px-2 py-1 text-left text-[10.5px] font-medium text-black">
+                      Kamar yang tersedia
                     </td>
-                    <td
-                      rowSpan={2}
-                      className="border border-black px-2 py-0.5 text-center font-bold text-[10px]"
-                    >
-                      KELAS
-                    </td>
-                    <td className={thClass}>1</td>
-                    <td className={thClass}>2</td>
-                    <td className={thClass}>3</td>
-                    <td className={`${thClass} text-[8px]`}>NON KELAS</td>
-                    <td colSpan={6} rowSpan={7} className="border-0 bg-white" />
-                  </tr>
-                  <tr>
-                    <td className={tdTotalClass}>{summary.recap.kelas1}</td>
-                    <td className={tdTotalClass}>{summary.recap.kelas2}</td>
-                    <td className={tdTotalClass}>{summary.recap.kelas3}</td>
-                    <td className={tdTotalClass}>{summary.recap.nonKelas}</td>
-                  </tr>
-
-                  {/* Row 12: CARA PASIEN PULANG (2 physical rows) */}
-                  <tr>
-                    <td rowSpan={2} className={tdTotalClass}>
-                      12
-                    </td>
-                    <td
-                      rowSpan={2}
-                      className="border border-black px-2 py-0.5 text-center font-bold text-[10px]"
-                    >
-                      CARA PASIEN PULANG
-                    </td>
-                    <td className={`${thClass} text-[9px]`}>SEMBUH</td>
-                    <td className={`${thClass} text-[9px]`}>APS</td>
-                    <td colSpan={2} className={`${thClass} text-[9px]`}>
-                      DIRUJUK
-                    </td>
-                  </tr>
-                  <tr>
-                    <td className={tdTotalClass}>
-                      {summary.recap.pulangSembuh}
-                    </td>
-                    <td className={tdTotalClass}>{summary.recap.pulangAps}</td>
-                    <td colSpan={2} className={tdTotalClass}>
-                      {summary.recap.pulangDirujuk}
-                    </td>
-                  </tr>
-
-                  {/* Subheader for Rows 13..15: JUMLAH TEMPAT TIDUR */}
-                  <tr>
-                    <td colSpan={4} className={thClass}>
-                      JUMLAH TEMPAT TIDUR
-                    </td>
-                    <td colSpan={2} rowSpan={4} className="border-0 bg-white" />
-                  </tr>
-
-                  {/* Row 13: TERSEDIA (Editable inline) */}
-                  <tr>
-                    <td className={tdTotalClass}>13</td>
-                    <td className="border border-black px-2 py-0.5 font-bold text-[9px]">
-                      TERSEDIA
-                    </td>
-                    <td colSpan={2} className={tdInputCell}>
+                    <td className={tdInputCell}>
                       <input
                         type="number"
-                        aria-label="Jumlah Tempat Tidur Tersedia"
+                        min={0}
+                        aria-label="Kamar yang tersedia"
                         value={currentSheet.tempatTidurTersedia}
                         onChange={(e) =>
                           handleMetaNumberChange(
@@ -2447,30 +2276,30 @@ export default function CensusView({
                             e.target.value
                           )
                         }
-                        className="w-full bg-transparent text-center font-bold font-mono text-[10px] text-black focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                        className="h-full w-full bg-transparent text-center font-mono text-[11px] font-bold text-black tabular-nums focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
                       />
                     </td>
                   </tr>
 
-                  {/* Row 14: TERISI */}
-                  <tr>
-                    <td className={tdTotalClass}>14</td>
-                    <td className="border border-black px-2 py-0.5 font-bold text-[9px]">
-                      TERISI
+                  {/* Row b.: Kamar yang terpakai */}
+                  <tr className="bg-white">
+                    <td className={tdTotalClass}>b.</td>
+                    <td className="border border-black px-2 py-1 text-left text-[10.5px] font-medium text-black">
+                      Kamar yang terpakai
                     </td>
-                    <td colSpan={2} className={tdTotalClass}>
-                      {summary.recap.ttTerisi}
+                    <td className={`${tdTotalClass} text-[11px]`}>
+                      {summary.recap.kamarTerpakai}
                     </td>
                   </tr>
 
-                  {/* Row 15: KOSONG */}
-                  <tr>
-                    <td className={tdTotalClass}>15</td>
-                    <td className="border border-black px-2 py-0.5 font-bold text-[9px]">
-                      KOSONG
+                  {/* Row c.: Kamar yang kosong */}
+                  <tr className="bg-white">
+                    <td className={tdTotalClass}>c.</td>
+                    <td className="border border-black px-2 py-1 text-left text-[10.5px] font-medium text-black">
+                      Kamar yang kosong
                     </td>
-                    <td colSpan={2} className={tdTotalClass}>
-                      {summary.recap.ttKosong}
+                    <td className={`${tdTotalClass} text-[11px]`}>
+                      {summary.recap.kamarKosong}
                     </td>
                   </tr>
                 </tbody>
@@ -2493,11 +2322,16 @@ export default function CensusView({
               <div>
                 <p className="font-bold uppercase">CATATAN :</p>
                 <ul className="mt-1 space-y-0.5">
-                  <li>Hari Masuk Dihitung</li>
-                  <li>Hari Keluar Dihitung</li>
                   <li>
-                    Hari Masuk dan Hari Keluar Pada Hari Yang Sama Dihitung Satu
-                    Hari
+                    Hari Perawatan (HP) = Pasien Sisa (jam 24.00) + Masuk &amp;
+                    Keluar hari sama
+                  </li>
+                  <li>
+                    Lama Dirawat (LD) = Tanggal Keluar − Tanggal Masuk
+                  </li>
+                  <li>
+                    Hari Masuk dan Hari Keluar Pada Hari Yang Sama Dihitung 1
+                    Hari Perawatan
                   </li>
                 </ul>
               </div>

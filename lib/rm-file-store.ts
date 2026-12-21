@@ -2,9 +2,17 @@ import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import {
   normalizeExpeditionPoliName,
+  type CensusMasukPatientRow,
+  type DailyCensusEntry,
+  type DailyCensusSheet,
   type MedikaStoreState,
   type OptimusRekamMedisBundle,
+  type WardMaster,
 } from './rm-types';
+import {
+  calculateDaysBetween,
+  syncSheetToDailyCensusEntry,
+} from './rm-calculations';
 import { INITIAL_MEDIKA_STATE } from './rm-seed';
 
 export interface StoreReadResult {
@@ -51,13 +59,207 @@ function normalizeLegacyText(rawJson: string): string {
 }
 
 const LEGACY_WARD_REMAP: Record<string, string> = {
-  'ward-flamboyan': 'ranap-aisyah-dewasa',
+  'ward-flamboyan': 'ranap-aisyah',
   'ward-melati': 'ranap-fatimah',
   'ward-mawar': 'ranap-usman',
   'ward-anggrek': 'ranap-khadijah-dewasa',
   'ward-peri': 'ranap-khadijah-bayi',
   'ward-icu': 'ranap-icu',
 };
+
+const AISYAH_SHEET_IDS = new Set([
+  'ranap-aisyah',
+  'ranap-aisyah-anak',
+  'ranap-aisyah-dewasa',
+]);
+
+function dedupeMergedCensusRows<T extends CensusMasukPatientRow>(rows: T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const row of rows) {
+    const key = row.simrsNoRawat
+      ? `rawat:${row.simrsNoRawat}|kamar:${row.simrsKdKamar ?? ''}`
+      : row.id
+      ? `id:${row.id}`
+      : '';
+    if (key && seen.has(key)) continue;
+    if (key) seen.add(key);
+    out.push(row);
+  }
+  return out;
+}
+
+/**
+ * Merges legacy split `ranap-aisyah-anak` and `ranap-aisyah-dewasa` census sheets,
+ * census entries, and ward master rows into a single `ranap-aisyah` ("Ranap Aisyah")
+ * entry without modifying `records` (preserving Mutu OPTIMUS room classification).
+ */
+export function consolidateAisyahCensusData(
+  state: MedikaStoreState
+): MedikaStoreState {
+  const hasSplitWards = state.wards.some(
+    (w) => w.id === 'ranap-aisyah-anak' || w.id === 'ranap-aisyah-dewasa'
+  );
+  const hasSplitSheets = state.censusSheets.some(
+    (s) => s.ruangId === 'ranap-aisyah-anak' || s.ruangId === 'ranap-aisyah-dewasa'
+  );
+  const hasSplitCensus = state.census.some(
+    (c) => c.ruangId === 'ranap-aisyah-anak' || c.ruangId === 'ranap-aisyah-dewasa'
+  );
+
+  if (!hasSplitWards && !hasSplitSheets && !hasSplitCensus) {
+    return state;
+  }
+
+  let nextWards: WardMaster[] = state.wards;
+  let mergedAisyahTT = 14;
+  if (hasSplitWards) {
+    let aisyahTT = 0;
+    let inserted = false;
+    nextWards = [];
+    for (const w of state.wards) {
+      if (AISYAH_SHEET_IDS.has(w.id)) {
+        aisyahTT += Math.max(0, Number(w.jumlahTT) || 0);
+        if (!inserted) {
+          inserted = true;
+          nextWards.push({
+            id: 'ranap-aisyah',
+            nama: 'Ranap Aisyah',
+            kelas: 'Kelas I–III · Anak & Dewasa',
+            jumlahTT: 0,
+          });
+        }
+      } else {
+        nextWards.push(w);
+      }
+    }
+    mergedAisyahTT = aisyahTT > 0 ? aisyahTT : 14;
+    nextWards = nextWards.map((w) =>
+      w.id === 'ranap-aisyah' ? { ...w, jumlahTT: mergedAisyahTT } : w
+    );
+  } else {
+    const existing = state.wards.find((w) => w.id === 'ranap-aisyah');
+    if (existing && existing.jumlahTT > 0) mergedAisyahTT = existing.jumlahTT;
+  }
+
+  const orderRank = (ruangId: string) =>
+    ruangId === 'ranap-aisyah' ? 0 : ruangId === 'ranap-aisyah-anak' ? 1 : 2;
+
+  const nonAisyahSheets: DailyCensusSheet[] = [];
+  const aisyahSheetsByDate = new Map<string, DailyCensusSheet[]>();
+  for (const s of state.censusSheets) {
+    if (AISYAH_SHEET_IDS.has(s.ruangId)) {
+      const list = aisyahSheetsByDate.get(s.tanggal) ?? [];
+      list.push(s);
+      aisyahSheetsByDate.set(s.tanggal, list);
+    } else {
+      nonAisyahSheets.push(s);
+    }
+  }
+
+  const mergedAisyahSheetByDate = new Map<string, DailyCensusSheet>();
+  for (const [tanggal, list] of aisyahSheetsByDate.entries()) {
+    if (list.length === 1 && list[0].ruangId === 'ranap-aisyah') {
+      mergedAisyahSheetByDate.set(tanggal, list[0]);
+      continue;
+    }
+    const ordered = [...list].sort(
+      (a, b) => orderRank(a.ruangId) - orderRank(b.ruangId)
+    );
+    const latestSync = ordered
+      .map((s) => s.simrsSyncedAt)
+      .filter((v): v is string => Boolean(v))
+      .sort()
+      .at(-1);
+    const sumTT = ordered.reduce(
+      (acc, s) => acc + Math.max(0, Number(s.tempatTidurTersedia) || 0),
+      0
+    );
+    const hasBothSplit =
+      ordered.some((s) => s.ruangId === 'ranap-aisyah-anak') &&
+      ordered.some((s) => s.ruangId === 'ranap-aisyah-dewasa');
+    mergedAisyahSheetByDate.set(tanggal, {
+      id: `sheet-ranap-aisyah-${tanggal}`,
+      tanggal,
+      ruangId: 'ranap-aisyah',
+      pasienSebelumnyaL: ordered.reduce(
+        (acc, s) => acc + (Number(s.pasienSebelumnyaL) || 0),
+        0
+      ),
+      pasienSebelumnyaP: ordered.reduce(
+        (acc, s) => acc + (Number(s.pasienSebelumnyaP) || 0),
+        0
+      ),
+      tempatTidurTersedia: hasBothSplit && sumTT > 0 ? sumTT : mergedAisyahTT,
+      ...(latestSync ? { simrsSyncedAt: latestSync } : {}),
+      masuk: dedupeMergedCensusRows(ordered.flatMap((s) => s.masuk)),
+      keluar: dedupeMergedCensusRows(ordered.flatMap((s) => s.keluar)),
+      pindahan: dedupeMergedCensusRows(ordered.flatMap((s) => s.pindahan)),
+      dipindahkan: dedupeMergedCensusRows(ordered.flatMap((s) => s.dipindahkan)),
+      meninggalKurang48: dedupeMergedCensusRows(
+        ordered.flatMap((s) => s.meninggalKurang48)
+      ),
+      meninggalLebih48: dedupeMergedCensusRows(
+        ordered.flatMap((s) => s.meninggalLebih48)
+      ),
+    });
+  }
+
+  const nextCensusSheets = [
+    ...nonAisyahSheets,
+    ...mergedAisyahSheetByDate.values(),
+  ];
+
+  const nonAisyahCensus: DailyCensusEntry[] = [];
+  const aisyahCensusByDate = new Map<string, DailyCensusEntry[]>();
+  for (const c of state.census) {
+    if (AISYAH_SHEET_IDS.has(c.ruangId)) {
+      const list = aisyahCensusByDate.get(c.tanggal) ?? [];
+      list.push(c);
+      aisyahCensusByDate.set(c.tanggal, list);
+    } else {
+      nonAisyahCensus.push(c);
+    }
+  }
+
+  const allAisyahDates = new Set([
+    ...aisyahCensusByDate.keys(),
+    ...mergedAisyahSheetByDate.keys(),
+  ]);
+  const mergedAisyahCensus: DailyCensusEntry[] = [];
+  for (const tanggal of allAisyahDates) {
+    const existingList = aisyahCensusByDate.get(tanggal) ?? [];
+    const mergedSheet = mergedAisyahSheetByDate.get(tanggal);
+    const actor = existingList.at(-1)?.petugasInput || 'SIMRS Khanza';
+    if (mergedSheet) {
+      mergedAisyahCensus.push(syncSheetToDailyCensusEntry(mergedSheet, actor));
+    } else if (existingList.length === 1 && existingList[0].ruangId === 'ranap-aisyah') {
+      mergedAisyahCensus.push(existingList[0]);
+    } else if (existingList.length > 0) {
+      mergedAisyahCensus.push({
+        id: `shri-sheet-ranap-aisyah-${tanggal}`,
+        tanggal,
+        ruangId: 'ranap-aisyah',
+        pasienAwal: existingList.reduce((acc, c) => acc + (Number(c.pasienAwal) || 0), 0),
+        pasienMasuk: existingList.reduce((acc, c) => acc + (Number(c.pasienMasuk) || 0), 0),
+        pasienPindahan: existingList.reduce((acc, c) => acc + (Number(c.pasienPindahan) || 0), 0),
+        pasienDipindahkan: existingList.reduce((acc, c) => acc + (Number(c.pasienDipindahkan) || 0), 0),
+        keluarHidup: existingList.reduce((acc, c) => acc + (Number(c.keluarHidup) || 0), 0),
+        meninggalKurang48: existingList.reduce((acc, c) => acc + (Number(c.meninggalKurang48) || 0), 0),
+        meninggalLebih48: existingList.reduce((acc, c) => acc + (Number(c.meninggalLebih48) || 0), 0),
+        lamaDirawat: existingList.reduce((acc, c) => acc + (Number(c.lamaDirawat) || 0), 0),
+        petugasInput: actor,
+      });
+    }
+  }
+
+  return {
+    ...state,
+    wards: nextWards,
+    censusSheets: nextCensusSheets,
+    census: [...nonAisyahCensus, ...mergedAisyahCensus],
+  };
+}
 
 const LEGACY_DOCTOR_REMAP: Record<string, string> = {
   'doc-budi': 'doc-hijrah',
@@ -87,30 +289,155 @@ function ensureUsmanIsolasiWard(state: MedikaStoreState): MedikaStoreState {
   };
 }
 
+/**
+ * Recomputes derived `los` on SIMRS-synced discharged/deceased rows using the official
+ * Juknis SIRS Rev. 6 RL 3.2 no. 14 formula (`tgl_keluar - first_tgl_masuk`, without +1 billing day).
+ * Purely manual rows (`!simrsSynced`) are never modified.
+ */
+export function reconcileSimrsJuknisLos(
+  state: MedikaStoreState
+): MedikaStoreState {
+  if (state.censusSheets.length === 0) return state;
+
+  const firstMasukByRawat = new Map<string, string>();
+  let needsCheck = false;
+
+  for (const s of state.censusSheets) {
+    for (const arr of [
+      s.masuk,
+      s.keluar,
+      s.pindahan,
+      s.dipindahkan,
+      s.meninggalKurang48,
+      s.meninggalLebih48,
+    ]) {
+      for (const r of arr) {
+        if (!r.simrsSynced) continue;
+        const candidate = r.simrsFirstMasukTgl || r.simrsTglMasuk;
+        if (r.simrsNoRawat && candidate) {
+          const cur = firstMasukByRawat.get(r.simrsNoRawat);
+          if (!cur || candidate < cur) {
+            firstMasukByRawat.set(r.simrsNoRawat, candidate);
+          }
+        }
+      }
+    }
+    for (const k of s.keluar) {
+      if (k.simrsSynced && (k.simrsFirstMasukTgl || k.simrsTglMasuk)) {
+        needsCheck = true;
+      }
+    }
+    for (const m of [...s.meninggalKurang48, ...s.meninggalLebih48]) {
+      if (m.simrsSynced && (m.simrsFirstMasukTgl || m.simrsTglMasuk)) {
+        needsCheck = true;
+      }
+    }
+  }
+
+  if (!needsCheck) return state;
+
+  const changedSheetKeys = new Map<string, DailyCensusSheet>();
+  let anyChanged = false;
+
+  const nextSheets = state.censusSheets.map((s) => {
+    let sheetChanged = false;
+
+    const nextKeluar = s.keluar.map((k) => {
+      if (!k.simrsSynced) return k;
+      const baseMasuk = k.simrsFirstMasukTgl || k.simrsTglMasuk;
+      if (!baseMasuk) return k;
+      const firstMasuk =
+        k.simrsFirstMasukTgl ||
+        (k.simrsNoRawat ? firstMasukByRawat.get(k.simrsNoRawat) : undefined) ||
+        baseMasuk;
+      const expectedLos = calculateDaysBetween(firstMasuk, s.tanggal);
+      if (k.los === expectedLos && k.simrsFirstMasukTgl === firstMasuk) {
+        return k;
+      }
+      sheetChanged = true;
+      return { ...k, simrsFirstMasukTgl: firstMasuk, los: expectedLos };
+    });
+
+    const mapMeninggal = (rows: typeof s.meninggalKurang48) =>
+      rows.map((m) => {
+        if (!m.simrsSynced) return m;
+        const baseMasuk = m.simrsFirstMasukTgl || m.simrsTglMasuk;
+        if (!baseMasuk) return m;
+        const firstMasuk =
+          m.simrsFirstMasukTgl ||
+          (m.simrsNoRawat ? firstMasukByRawat.get(m.simrsNoRawat) : undefined) ||
+          baseMasuk;
+        const expectedLos = calculateDaysBetween(firstMasuk, s.tanggal);
+        if (m.los === expectedLos && m.simrsFirstMasukTgl === firstMasuk) {
+          return m;
+        }
+        sheetChanged = true;
+        return { ...m, simrsFirstMasukTgl: firstMasuk, los: expectedLos };
+      });
+
+    const nextMK48 = mapMeninggal(s.meninggalKurang48);
+    const nextML48 = mapMeninggal(s.meninggalLebih48);
+
+    if (!sheetChanged) return s;
+    anyChanged = true;
+    const updated: DailyCensusSheet = {
+      ...s,
+      keluar: nextKeluar,
+      meninggalKurang48: nextMK48,
+      meninggalLebih48: nextML48,
+    };
+    changedSheetKeys.set(`${s.ruangId}::${s.tanggal}`, updated);
+    return updated;
+  });
+
+  if (!anyChanged) return state;
+
+  const nextCensus = state.census.map((c) => {
+    const updatedSheet = changedSheetKeys.get(`${c.ruangId}::${c.tanggal}`);
+    if (!updatedSheet) return c;
+    return {
+      ...syncSheetToDailyCensusEntry(updatedSheet, c.petugasInput),
+      id: c.id,
+    };
+  });
+
+  return {
+    ...state,
+    censusSheets: nextSheets,
+    census: nextCensus,
+  };
+}
+
 function migrateLegacyMasters(state: MedikaStoreState): MedikaStoreState {
   const hasLegacyWards = state.wards.some((w) => w.id in LEGACY_WARD_REMAP);
   const hasLegacyDoctors = state.doctors.some((d) => d.id in LEGACY_DOCTOR_REMAP);
 
   if (!hasLegacyWards && !hasLegacyDoctors) {
-    return ensureUsmanIsolasiWard(state);
+    return reconcileSimrsJuknisLos(
+      consolidateAisyahCensusData(ensureUsmanIsolasiWard(state))
+    );
   }
 
-  return ensureUsmanIsolasiWard({
-    ...state,
-    wards: hasLegacyWards ? INITIAL_MEDIKA_STATE.wards : state.wards,
-    doctors: hasLegacyDoctors ? INITIAL_MEDIKA_STATE.doctors : state.doctors,
-    records: state.records.map((rec) => ({
-      ...rec,
-      ruangId: LEGACY_WARD_REMAP[rec.ruangId] ?? rec.ruangId,
-      dpjpId: LEGACY_DOCTOR_REMAP[rec.dpjpId] ?? rec.dpjpId,
-    })),
-    census: hasLegacyWards
-      ? INITIAL_MEDIKA_STATE.census
-      : state.census.map((c) => ({
-          ...c,
-          ruangId: LEGACY_WARD_REMAP[c.ruangId] ?? c.ruangId,
+  return reconcileSimrsJuknisLos(
+    consolidateAisyahCensusData(
+      ensureUsmanIsolasiWard({
+        ...state,
+        wards: hasLegacyWards ? INITIAL_MEDIKA_STATE.wards : state.wards,
+        doctors: hasLegacyDoctors ? INITIAL_MEDIKA_STATE.doctors : state.doctors,
+        records: state.records.map((rec) => ({
+          ...rec,
+          ruangId: LEGACY_WARD_REMAP[rec.ruangId] ?? rec.ruangId,
+          dpjpId: LEGACY_DOCTOR_REMAP[rec.dpjpId] ?? rec.dpjpId,
         })),
-  });
+        census: hasLegacyWards
+          ? INITIAL_MEDIKA_STATE.census
+          : state.census.map((c) => ({
+              ...c,
+              ruangId: LEGACY_WARD_REMAP[c.ruangId] ?? c.ruangId,
+            })),
+      })
+    )
+  );
 }
 
 /**
@@ -173,6 +500,22 @@ export function normalizeStoreState(raw: unknown): MedikaStoreState | null {
             (v): v is string => typeof v === 'string' && v.trim() !== ''
           ),
         }
+      : {}),
+    ...(obj.ktpKkKeterangan &&
+    typeof obj.ktpKkKeterangan === 'object' &&
+    !Array.isArray(obj.ktpKkKeterangan)
+      ? (() => {
+          const entries = Object.entries(obj.ktpKkKeterangan).filter(
+            ([k, v]) =>
+              typeof k === 'string' &&
+              k.trim() !== '' &&
+              typeof v === 'string' &&
+              v.trim() !== ''
+          );
+          return entries.length > 0
+            ? { ktpKkKeterangan: Object.fromEntries(entries) }
+            : {};
+        })()
       : {}),
     ...(obj.optimusBundles &&
     typeof obj.optimusBundles === 'object' &&

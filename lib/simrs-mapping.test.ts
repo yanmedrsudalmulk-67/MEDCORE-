@@ -13,6 +13,7 @@ import {
 } from './rm-types';
 import {
   RSUD_DOCTORS_MASTER,
+  RSUD_WARDS_MASTER,
   createDefaultChecklist,
   createEmptyVisitReportsState,
 } from './rm-seed';
@@ -23,6 +24,7 @@ import {
   encryptKhanzaAes,
   isDalamKotaSukabumi,
   mapSimrsBangsalToDefaultClass,
+  mapSimrsBangsalToRl31Category,
   mapSimrsBangsalToSheetId,
   mapSimrsDokterToDoctorId,
   mapSimrsKelasToCensusClass,
@@ -30,13 +32,22 @@ import {
   mapSimrsPoliToExpeditionPoli,
   mapSimrsPoliToKlpcmUnit,
   mapSimrsPoliToVisitReportRowId,
+  mapSimrsSpecialistToSmfId,
   mergeSimrsAssemblingRecords,
   mergeSimrsCensusSheet,
   mergeSimrsExpeditionRows,
   mergeSimrsVisitReports,
+  reconcileSyncedCensusSheets,
   resolveSimrsDoctorForKlpcm,
 } from './simrs-mapping';
-import { pullVisitReportsFromSimrs } from './simrs-sync';
+import { syncSheetToDailyCensusEntry } from './rm-calculations';
+import {
+  buildLiveBedOccupancyFromSimrsRows,
+  buildRl31ReportFromSimrsRows,
+  buildSmfReportFromSimrsRows,
+  pullDailyCensusSheetsFromSimrs,
+  pullVisitReportsFromSimrs,
+} from './simrs-sync';
 
 test('decryptKhanzaAes and encryptKhanzaAes handle round-trip and unpadded Base64', () => {
   const sample = 'localhost:3306/sik';
@@ -87,8 +98,8 @@ test('mapSimrsBangsalToSheetId routes validated RSUD Al-Mulk rooms and ignores l
   assert.equal(mapSimrsBangsalToSheetId('B0120', 'PERINATALOGI II', 0), 'ranap-khadijah-bayi');
   assert.equal(mapSimrsBangsalToSheetId('B0020', 'INKUBATOR', 0), 'ranap-khadijah-bayi');
 
-  // Usman regular 1..11 (incl HCU) & Usman Isolasi 12..17 + Usman Bin Affan
-  assert.equal(mapSimrsBangsalToSheetId('B0103', 'USMAN 6 (HCU)', 50), 'ranap-usman');
+  // Usman regular 1..5, 7..11 -> ranap-usman; USMAN 6 (HCU) -> ranap-icu; Isolasi 12..17 -> ranap-usman-isolasi
+  assert.equal(mapSimrsBangsalToSheetId('B0103', 'USMAN 6 (HCU)', 50), 'ranap-icu');
   assert.equal(mapSimrsBangsalToSheetId('B0108', 'USMAN 11', 42), 'ranap-usman');
   assert.equal(mapSimrsBangsalToSheetId('B0109', 'USMAN 12 (ISOLASI)', 42), 'ranap-usman-isolasi');
   assert.equal(mapSimrsBangsalToSheetId('B0013', 'USMAN BIN AFFAN (ISOLASI)', 42), 'ranap-usman-isolasi');
@@ -759,4 +770,535 @@ test('pullVisitReportsFromSimrs uses MIN(tgl_masuk) for Ranap Masuk and filters 
   assert.equal(result.kunjunganRows.find((r) => r.id === 'vi-2')?.tunai, 3);
   assert.equal(result.kotaLuarKotaRows[10].dalamKotaL, 7);
   assert.equal(result.kotaLuarKotaRows[10].luarKotaP, 5);
+});
+
+test('Option B RL 3.1 splits SIMRS bangsal into Non Intensif, ICU, NICU, PICU, and Intensif lainnya (HCU)', () => {
+  assert.equal(mapSimrsBangsalToRl31Category('B0010', 'AISYAH 1'), 'non_intensif');
+  assert.equal(mapSimrsBangsalToRl31Category('B0012', 'PERINATOLOGI'), 'non_intensif');
+  assert.equal(mapSimrsBangsalToRl31Category('B0109', 'USMAN 12 (ISOLASI)'), 'non_intensif');
+  assert.equal(mapSimrsBangsalToRl31Category('B0098', 'USMAN 1'), 'non_intensif');
+  assert.equal(mapSimrsBangsalToRl31Category('B0093', 'ICU Tanpa Ventilator'), 'icu');
+  assert.equal(mapSimrsBangsalToRl31Category('B0092', 'ICU Dengan Ventilator'), 'icu');
+  assert.equal(mapSimrsBangsalToRl31Category('B0999', 'NICU LEVEL 3'), 'nicu');
+  assert.equal(mapSimrsBangsalToRl31Category('B0094', 'PICU Dengan Ventilator'), 'picu');
+  assert.equal(mapSimrsBangsalToRl31Category('B0095', 'HCU Tanpa Ventilator'), 'intensif_lainnya');
+  assert.equal(mapSimrsBangsalToRl31Category('B0103', 'USMAN 6 (HCU)'), 'intensif_lainnya');
+  assert.equal(mapSimrsBangsalToRl31Category('B0001', 'RUANG LAMA TIDAK AKTIF'), null);
+
+  const report = buildRl31ReportFromSimrsRows(
+    [
+      // Non Intensif stay: 2026-11-01 to 2026-11-04 (pulang sehat, lama 3)
+      {
+        no_rawat: '2026/11/01/000001',
+        kd_kamar: 'K1',
+        kd_bangsal: 'B0098',
+        nm_bangsal: 'USMAN 1',
+        tgl_masuk: '2026-11-01',
+        jam_masuk: '08:00:00',
+        tgl_keluar: '2026-11-04',
+        jam_keluar: '10:00:00',
+        lama: 3,
+        stts_pulang: 'Sehat',
+        first_masuk_dt: '2026-11-01 08:00:00',
+        is_pindahan: 0,
+        has_rujuk: 0,
+        has_mati: 0,
+      },
+      // Intensif lainnya (USMAN 6 HCU): 2026-11-02 to 2026-11-05 (meninggal >= 48j)
+      {
+        no_rawat: '2026/11/02/000002',
+        kd_kamar: 'K6',
+        kd_bangsal: 'B0103',
+        nm_bangsal: 'USMAN 6 (HCU)',
+        tgl_masuk: '2026-11-02',
+        jam_masuk: '08:00:00',
+        tgl_keluar: '2026-11-05',
+        jam_keluar: '12:00:00',
+        lama: 3,
+        stts_pulang: 'Meninggal',
+        first_masuk_dt: '2026-11-02 08:00:00',
+        is_pindahan: 0,
+        has_rujuk: 0,
+        has_mati: 1,
+      },
+      // PICU same-day admit & discharge: 2026-11-03 to 2026-11-03 (same day HP=1, lama=1)
+      {
+        no_rawat: '2026/11/03/000003',
+        kd_kamar: 'KP1',
+        kd_bangsal: 'B0094',
+        nm_bangsal: 'PICU Dengan Ventilator',
+        tgl_masuk: '2026-11-03',
+        jam_masuk: '09:00:00',
+        tgl_keluar: '2026-11-03',
+        jam_keluar: '18:00:00',
+        lama: 1,
+        stts_pulang: 'Membaik',
+        first_masuk_dt: '2026-11-03 09:00:00',
+        is_pindahan: 0,
+        has_rujuk: 0,
+        has_mati: 0,
+      },
+    ],
+    [
+      { kd_bangsal: 'B0098', nm_bangsal: 'USMAN 1', total_tt: 10 },
+      { kd_bangsal: 'B0012', nm_bangsal: 'PERINATOLOGI', total_tt: 1 },
+      { kd_bangsal: 'B0120', nm_bangsal: 'PERINATALOGI II', total_tt: 1 },
+      { kd_bangsal: 'B0093', nm_bangsal: 'ICU Tanpa Ventilator', total_tt: 3 },
+      { kd_bangsal: 'B0094', nm_bangsal: 'PICU Dengan Ventilator', total_tt: 1 },
+      { kd_bangsal: 'B0103', nm_bangsal: 'USMAN 6 (HCU)', total_tt: 2 },
+    ],
+    { type: 'bulanan', year: 2026, month: 11, quarter: 4, semester: 2 },
+    '2026-11-30'
+  );
+
+  // Perinatologi + Perinatologi II is capped to official SK 1 TT -> 10 + 1 + 3 + 1 + 2 = 17 TT
+  assert.equal(report.totalTT, 17);
+  const nonInt = report.rows.find((r) => r.category === 'non_intensif')!;
+  const icu = report.rows.find((r) => r.category === 'icu')!;
+  const nicu = report.rows.find((r) => r.category === 'nicu')!;
+  const picu = report.rows.find((r) => r.category === 'picu')!;
+  const hcu = report.rows.find((r) => r.category === 'intensif_lainnya')!;
+
+  // Standar sensus harian (SHRI / RL 3.2): Nov 1, 2, 3 (malam) = 3 HP, LD = 4 - 1 = 3
+  assert.equal(nonInt.hariPerawatan, 3);
+  assert.equal(nonInt.lamaDirawat, 3);
+  assert.equal(nonInt.keluarHidupDanMati, 1);
+  assert.equal(nonInt.ndr, 0);
+
+  assert.equal(icu.jumlahTT, 3);
+  assert.equal(icu.bor, null); // No stays in ICU in this test
+
+  assert.equal(nicu.jumlahTT, 0);
+  assert.equal(nicu.bor, null);
+
+  assert.equal(picu.jumlahTT, 1);
+  assert.equal(picu.hariPerawatan, 1); // Same-day admit+discharge: counted once as 1 HP
+  assert.equal(picu.keluarHidupDanMati, 1);
+  assert.equal(picu.lamaDirawat, 0); // Juknis RL 3.2 no. 14: tgl keluar - tgl masuk = 0
+  assert.equal(picu.alos, 0);
+
+  assert.equal(hcu.jumlahTT, 2);
+  assert.equal(hcu.hariPerawatan, 3); // Nov 2, 3, 4 (malam) = 3 HP
+  assert.equal(hcu.lamaDirawat, 3); // 5 - 2 = 3
+  assert.equal(hcu.matiLebih48, 1);
+  assert.equal(hcu.ndr, 1000); // 1/1 * 1000‰
+  assert.equal(hcu.gdr, 1000); // 1/1 * 1000‰
+
+  // Only 3 categories had activity (Non Intensif, PICU, Intensif lainnya)
+  assert.equal(report.average.filledCounts.bor, 3);
+  assert.equal(report.average.filledCounts.ndr, 3);
+  assert.equal(report.average.ndr, 333.33); // (0 + 0 + 1000) / 3
+});
+
+test('SMF census mapping and buildSmfReportFromSimrsRows aggregate Penyakit Dalam, Bedah, Saraf, Anak, Obgyn, and Umum', () => {
+  assert.equal(mapSimrsSpecialistToSmfId('S0004', 'Dokter Spesialis Penyakit Dala', 'dr. Hijrah'), 'penyakit_dalam');
+  assert.equal(mapSimrsSpecialistToSmfId('S0012', 'Dokter Spesialis Bedah', 'dr. Ferry'), 'bedah');
+  assert.equal(mapSimrsSpecialistToSmfId('S0015', 'Dokter Spesialis Saraf', 'dr. Haris'), 'saraf');
+  assert.equal(mapSimrsSpecialistToSmfId('S0003', 'Dokter Spesialis Anak', 'dr. Dhyniek'), 'anak');
+  assert.equal(mapSimrsSpecialistToSmfId('S0005', 'Dokter Spesialis Obgyn', 'dr. Billy'), 'obgyn');
+  assert.equal(mapSimrsSpecialistToSmfId('S0001', 'Dokter Umum', 'dr. Nurul Iman'), 'umum_lainnya');
+
+  const dpjpMap = new Map([
+    ['2026/11/01/000001', { smfId: 'penyakit_dalam' as const, doctorName: 'dr. Hijrah Saputra WR Sp.PD' }],
+    ['2026/11/02/000002', { smfId: 'bedah' as const, doctorName: 'dr. Ferry Sudarsono Sp.B' }],
+    ['2026/11/03/000003', { smfId: 'anak' as const, doctorName: 'dr. Dhyniek Nurul F.L.A.Sp.A' }],
+  ]);
+
+  const smfReport = buildSmfReportFromSimrsRows(
+    [
+      // Multi-room episode (Fatimah -> ICU) under Penyakit Dalam: 2 days + 2 days = 4 LD, died >=48h
+      {
+        no_rawat: '2026/11/01/000001',
+        kd_kamar: 'K1',
+        kd_bangsal: 'B0005',
+        nm_bangsal: 'FATIMAH 1',
+        tgl_masuk: '2026-11-01',
+        jam_masuk: '08:00:00',
+        tgl_keluar: '2026-11-03',
+        jam_keluar: '09:00:00',
+        lama: 2,
+        stts_pulang: 'Pindah Kamar',
+        first_masuk_dt: '2026-11-01 08:00:00',
+        is_pindahan: 0,
+        has_rujuk: 0,
+        has_mati: 0,
+      },
+      {
+        no_rawat: '2026/11/01/000001',
+        kd_kamar: 'KICU',
+        kd_bangsal: 'B0092',
+        nm_bangsal: 'ICU Dengan Ventilator',
+        tgl_masuk: '2026-11-03',
+        jam_masuk: '09:10:00',
+        tgl_keluar: '2026-11-05',
+        jam_keluar: '11:00:00',
+        lama: 2,
+        stts_pulang: 'Meninggal',
+        first_masuk_dt: '2026-11-01 08:00:00',
+        is_pindahan: 1,
+        has_rujuk: 0,
+        has_mati: 1,
+      },
+      // Bedah alive discharge (3 days)
+      {
+        no_rawat: '2026/11/02/000002',
+        kd_kamar: 'K2',
+        kd_bangsal: 'B0080',
+        nm_bangsal: 'FATIMAH 2',
+        tgl_masuk: '2026-11-02',
+        jam_masuk: '10:00:00',
+        tgl_keluar: '2026-11-05',
+        jam_keluar: '10:00:00',
+        lama: 3,
+        stts_pulang: 'Sehat',
+        first_masuk_dt: '2026-11-02 10:00:00',
+        is_pindahan: 0,
+        has_rujuk: 0,
+        has_mati: 0,
+      },
+      // Anak still admitted through Nov 30 (started Nov 29 -> 2 HP, sisa = 1)
+      {
+        no_rawat: '2026/11/03/000003',
+        kd_kamar: 'KA1',
+        kd_bangsal: 'B0010',
+        nm_bangsal: 'AISYAH 1',
+        tgl_masuk: '2026-11-29',
+        jam_masuk: '10:00:00',
+        tgl_keluar: '0000-00-00',
+        jam_keluar: '00:00:00',
+        lama: 0,
+        stts_pulang: '-',
+        first_masuk_dt: '2026-11-29 10:00:00',
+        is_pindahan: 0,
+        has_rujuk: 0,
+        has_mati: 0,
+      },
+    ],
+    dpjpMap,
+    { type: 'bulanan', year: 2026, month: 11, quarter: 4, semester: 2 },
+    '2026-11-30'
+  );
+
+  assert.equal(smfReport.rows.length, 6);
+  const pd = smfReport.rows.find((r) => r.smfId === 'penyakit_dalam')!;
+  const bedah = smfReport.rows.find((r) => r.smfId === 'bedah')!;
+  const anak = smfReport.rows.find((r) => r.smfId === 'anak')!;
+
+  assert.equal(pd.pasienMasuk, 1);
+  assert.equal(pd.matiLebih48, 1);
+  // Multi-room Fatimah (Nov 1..3 transfer) + ICU (Nov 3..5 death): nights Nov 1, 2, 3, 4 = 4 HP
+  assert.equal(pd.hariPerawatan, 4);
+  assert.equal(pd.lamaDirawat, 4); // 2026-11-05 - 2026-11-01 = 4 hari
+  assert.equal(pd.alos, 4);
+  assert.equal(pd.ndr, 1000);
+  assert.equal(pd.gdr, 1000);
+
+  assert.equal(bedah.keluarHidup, 1);
+  // Nov 2, 3, 4 (malam) = 3 HP, LD = 5 - 2 = 3
+  assert.equal(bedah.hariPerawatan, 3);
+  assert.equal(bedah.lamaDirawat, 3);
+  assert.equal(bedah.alos, 3);
+  assert.equal(bedah.ndr, 0);
+
+  assert.equal(anak.pasienMasuk, 1);
+  assert.equal(anak.pasienSisa, 1);
+  assert.equal(anak.hariPerawatan, 2); // Nov 29, 30
+  assert.equal(anak.alos, null);
+
+  assert.equal(smfReport.totals.pasienMasuk, 3);
+  assert.equal(smfReport.totals.keluarHidupDanMati, 2);
+  assert.equal(smfReport.totals.pasienSisa, 1);
+  assert.equal(smfReport.totals.hariPerawatan, 9); // 4 + 3 + 2
+  assert.equal(smfReport.totals.ndr, 500); // 1 / 2 * 1000‰
+  assert.equal(smfReport.totals.gdr, 500);
+});
+
+test('buildLiveBedOccupancyFromSimrsRows deduplicates no_rawat, merges reporting wards, and enforces 53 TT', () => {
+  const payload = buildLiveBedOccupancyFromSimrsRows(
+    [
+      {
+        no_rawat: '2026/12/21/000001',
+        kd_kamar: 'A1',
+        kd_bangsal: 'B0010',
+        nm_bangsal: 'AISYAH 1',
+        umurdaftar: 5,
+        sttsumur: 'Th',
+        tgl_lahir: null,
+        tgl_masuk: '2026-12-20',
+      },
+      // Duplicate active row for the same no_rawat should not double count
+      {
+        no_rawat: '2026/12/21/000001',
+        kd_kamar: 'A2',
+        kd_bangsal: 'B0078',
+        nm_bangsal: 'AISYAH 2',
+        umurdaftar: 5,
+        sttsumur: 'Th',
+        tgl_lahir: null,
+        tgl_masuk: '2026-12-19',
+      },
+      {
+        no_rawat: '2026/12/21/000002',
+        kd_kamar: 'U1',
+        kd_bangsal: 'B0104',
+        nm_bangsal: 'USMAN 7',
+        umurdaftar: 40,
+        sttsumur: 'Th',
+        tgl_lahir: null,
+        tgl_masuk: '2026-12-20',
+      },
+      {
+        no_rawat: '2026/12/21/000003',
+        kd_kamar: 'UI1',
+        kd_bangsal: 'B0109',
+        nm_bangsal: 'USMAN 12 (ISOLASI)',
+        umurdaftar: 55,
+        sttsumur: 'Th',
+        tgl_lahir: null,
+        tgl_masuk: '2026-12-20',
+      },
+      {
+        no_rawat: '2026/12/21/000004',
+        kd_kamar: 'ICU1',
+        kd_bangsal: 'B0092',
+        nm_bangsal: 'ICU Dengan Ventilator',
+        umurdaftar: 62,
+        sttsumur: 'Th',
+        tgl_lahir: null,
+        tgl_masuk: '2026-12-21',
+      },
+      {
+        no_rawat: '2026/12/21/000005',
+        kd_kamar: 'PERI1',
+        kd_bangsal: 'B0012',
+        nm_bangsal: 'PERINATOLOGI',
+        umurdaftar: 2,
+        sttsumur: 'Hr',
+        tgl_lahir: null,
+        tgl_masuk: '2026-12-21',
+      },
+      // Legacy ignored ward should not affect count
+      {
+        no_rawat: '2026/12/21/000006',
+        kd_kamar: 'H1',
+        kd_bangsal: 'B0001',
+        nm_bangsal: 'HAFSAH',
+        umurdaftar: 30,
+        sttsumur: 'Th',
+        tgl_lahir: null,
+        tgl_masuk: '2026-12-21',
+      },
+    ],
+    RSUD_WARDS_MASTER,
+    '2026-12-21T10:00:00.000Z',
+    { kamarStatusIsiTotal: 5, todayIso: '2026-12-21' }
+  );
+
+  assert.equal(payload.totalTT, 53);
+  assert.equal(payload.totalTerisi, 5);
+  assert.equal(payload.source, 'simrs');
+  assert.equal(payload.kamarStatusIsiTotal, 5);
+
+  const aisyah = payload.rows.find((r) => r.wardId === 'ranap-aisyah')!;
+  const usman = payload.rows.find((r) => r.wardId === 'ranap-usman')!;
+  const peri = payload.rows.find((r) => r.wardId === 'ranap-khadijah-bayi')!;
+  const icu = payload.rows.find((r) => r.wardId === 'ranap-icu')!;
+
+  assert.equal(aisyah.terisi, 1);
+  assert.equal(aisyah.kapasitasTT, 14);
+  assert.equal(usman.terisi, 2); // Usman non-isolasi + Usman isolasi merged
+  assert.equal(usman.kapasitasTT, 16);
+  assert.equal(peri.kapasitasTT, 1);
+  assert.equal(peri.terisi, 1);
+  assert.equal(peri.occupancyPct, 100);
+  assert.equal(icu.terisi, 1);
+  assert.equal(icu.kapasitasTT, 6);
+});
+
+test('reconcileSyncedCensusSheets clears stale SIMRS sheets, keeps manual rows, and keeps zeroed today sheet', () => {
+  const makeEntry = (sheet: DailyCensusSheet) =>
+    syncSheetToDailyCensusEntry(sheet, 'SIMRS Test');
+
+  const staleHistorical: DailyCensusSheet = {
+    id: 'sheet-stale-hist',
+    tanggal: '2026-12-18',
+    ruangId: 'ranap-khadijah-dewasa',
+    pasienSebelumnyaL: 0,
+    pasienSebelumnyaP: 1,
+    tempatTidurTersedia: 4,
+    simrsSyncedAt: '2026-12-18T05:00:00.000Z',
+    masuk: [],
+    keluar: [],
+    pindahan: [],
+    dipindahkan: [],
+    meninggalKurang48: [],
+    meninggalLebih48: [],
+  };
+  const staleToday: DailyCensusSheet = {
+    id: 'sheet-stale-today',
+    tanggal: '2026-12-21',
+    ruangId: 'ranap-khadijah-dewasa',
+    pasienSebelumnyaL: 0,
+    pasienSebelumnyaP: 1,
+    tempatTidurTersedia: 4,
+    simrsSyncedAt: '2026-12-21T00:39:28.466Z',
+    masuk: [],
+    keluar: [],
+    pindahan: [],
+    dipindahkan: [],
+    meninggalKurang48: [],
+    meninggalLebih48: [],
+  };
+  const mixedManualAndSimrs: DailyCensusSheet = {
+    id: 'sheet-mixed',
+    tanggal: '2026-12-19',
+    ruangId: 'ranap-fatimah',
+    pasienSebelumnyaL: 0,
+    pasienSebelumnyaP: 0,
+    tempatTidurTersedia: 12,
+    simrsSyncedAt: '2026-12-19T05:00:00.000Z',
+    masuk: [
+      {
+        id: 'manual-1',
+        noRM: '999999',
+        namaPasien: 'PASIEN MANUAL',
+        kelas: '1',
+        jenisKelamin: 'P',
+        umur: 30,
+      },
+      {
+        id: 'simrs-1',
+        noRM: '111111',
+        namaPasien: 'PASIEN SIMRS BATAL',
+        kelas: '1',
+        jenisKelamin: 'P',
+        umur: 25,
+        simrsNoRawat: '2026/12/19/000999',
+        simrsSynced: true,
+      },
+    ],
+    keluar: [],
+    pindahan: [],
+    dipindahkan: [],
+    meninggalKurang48: [],
+    meninggalLebih48: [],
+  };
+  const pureManualSheet: DailyCensusSheet = {
+    id: 'sheet-pure-manual',
+    tanggal: '2026-12-17',
+    ruangId: 'ranap-aisyah',
+    pasienSebelumnyaL: 1,
+    pasienSebelumnyaP: 0,
+    tempatTidurTersedia: 14,
+    masuk: [
+      {
+        id: 'pure-m-1',
+        noRM: '888888',
+        namaPasien: 'MURNI MANUAL',
+        kelas: '2',
+        jenisKelamin: 'L',
+        umur: 10,
+      },
+    ],
+    keluar: [],
+    pindahan: [],
+    dipindahkan: [],
+    meninggalKurang48: [],
+    meninggalLebih48: [],
+  };
+
+  const result = reconcileSyncedCensusSheets({
+    existingSheets: [
+      staleHistorical,
+      staleToday,
+      mixedManualAndSimrs,
+      pureManualSheet,
+    ],
+    existingCensus: [
+      makeEntry(staleHistorical),
+      makeEntry(staleToday),
+      makeEntry(mixedManualAndSimrs),
+      makeEntry(pureManualSheet),
+    ],
+    incomingSheets: [],
+    coveredRanges: [{ startDate: '2026-12-01', endDate: '2026-12-21' }],
+    todayIso: '2026-12-21',
+    syncedAtIso: '2026-12-21T12:00:00.000Z',
+    buildEntry: makeEntry,
+  });
+
+  // Historical stale SIMRS-only sheet is removed
+  assert.ok(result.clearedKeys.includes('ranap-khadijah-dewasa::2026-12-18'));
+  assert.ok(
+    !result.censusSheets.some(
+      (s) => s.ruangId === 'ranap-khadijah-dewasa' && s.tanggal === '2026-12-18'
+    )
+  );
+  // Today stale sheet is kept zeroed so Dashboard displays 0 instead of falling back
+  const keptToday = result.censusSheets.find(
+    (s) => s.ruangId === 'ranap-khadijah-dewasa' && s.tanggal === '2026-12-21'
+  )!;
+  assert.equal(keptToday.pasienSebelumnyaP, 0);
+  assert.equal(keptToday.simrsSyncedAt, '2026-12-21T12:00:00.000Z');
+  // Mixed sheet drops cancelled SIMRS row while preserving manual row
+  const keptMixed = result.censusSheets.find(
+    (s) => s.ruangId === 'ranap-fatimah' && s.tanggal === '2026-12-19'
+  )!;
+  assert.equal(keptMixed.masuk.length, 1);
+  assert.equal(keptMixed.masuk[0].id, 'manual-1');
+  // Purely manual sheet is untouched
+  const keptPureManual = result.censusSheets.find(
+    (s) => s.ruangId === 'ranap-aisyah' && s.tanggal === '2026-12-17'
+  )!;
+  assert.equal(keptPureManual.pasienSebelumnyaL, 1);
+  assert.equal(keptPureManual.masuk.length, 1);
+});
+
+test('pullDailyCensusSheetsFromSimrs emits keluar when tgl_keluar is set with blank/dash stts_pulang so continuity holds', async () => {
+  const mockConn = {
+    query: async () => [
+      [
+        {
+          no_rawat: '2026/12/19/000002',
+          kd_kamar: 'K202',
+          tgl_masuk: '2026-12-19',
+          jam_masuk: '08:00:00',
+          tgl_keluar: '2026-12-20',
+          jam_keluar: '11:00:00',
+          lama: 1,
+          stts_pulang: '-',
+          diagnosa_awal: 'OBS FEBRIS',
+          diagnosa_akhir: '',
+          no_rkm_medis: '173675',
+          kd_pj: 'BPJ',
+          umurdaftar: 28,
+          sttsumur: 'Th',
+          nm_pasien: 'ADITA MARGARETA HARYANI',
+          jk: 'P',
+          tgl_lahir: '1998-01-01',
+          kd_bangsal: 'B0070',
+          kamar_kelas: 'Kelas 1',
+          nm_bangsal: 'KHADIJAH 1',
+          png_jawab: 'BPJS',
+          sep_klsrawat: '1',
+          icd_diag: '',
+          first_masuk_dt: '2026-12-19 08:00:00',
+          is_pindahan: 0,
+          has_rujuk: 0,
+          has_mati: 0,
+        },
+      ],
+    ],
+  } as unknown as Parameters<typeof pullDailyCensusSheetsFromSimrs>[0];
+
+  const dec20 = await pullDailyCensusSheetsFromSimrs(mockConn, '2026-12-20');
+  const khadijah20 = dec20.find((s) => s.ruangId === 'ranap-khadijah-dewasa')!;
+  assert.equal(khadijah20.pasienSebelumnyaP, 1);
+  assert.equal(khadijah20.keluar.length, 1);
+  assert.equal(khadijah20.keluar[0].los, 1);
+  assert.equal(khadijah20.keluar[0].caraPulang, '');
+
+  const dec21 = await pullDailyCensusSheetsFromSimrs(mockConn, '2026-12-21');
+  const khadijah21 = dec21.find((s) => s.ruangId === 'ranap-khadijah-dewasa')!;
+  assert.equal(khadijah21.pasienSebelumnyaP, 0);
 });

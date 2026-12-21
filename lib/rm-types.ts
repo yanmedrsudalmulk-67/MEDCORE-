@@ -174,6 +174,7 @@ export interface CensusMasukPatientRow {
   simrsNoRawat?: string;
   simrsKdKamar?: string;
   simrsTglMasuk?: string;
+  simrsFirstMasukTgl?: string;
   simrsJamMasuk?: string;
   simrsSynced?: boolean;
   manualClassOverride?: boolean;
@@ -192,6 +193,7 @@ export interface CensusDipindahkanPatientRow extends CensusMasukPatientRow {
 
 export interface CensusMeninggalPatientRow extends CensusMasukPatientRow {
   pembayaran: CensusPayment;
+  los?: number | '';
   diagnosaKeluar: string;
 }
 
@@ -209,42 +211,29 @@ export interface CensusWardGroup {
 
 export const CENSUS_WARD_GROUPS: CensusWardGroup[] = [
   {
-    id: 'group-aisyah',
-    nama: 'Ranap Aisyah',
+    id: 'group-umum',
+    nama: 'Umum',
     sheets: [
-      { id: 'ranap-aisyah-anak', label: 'Ranap Aisyah Anak', defaultTT: 4 },
-      { id: 'ranap-aisyah-dewasa', label: 'Ranap Aisyah Dewasa', defaultTT: 10 },
-    ],
-  },
-  {
-    id: 'group-fatimah',
-    nama: 'Ranap Fatimah',
-    sheets: [{ id: 'ranap-fatimah', label: 'Ranap Fatimah', defaultTT: 12 }],
-  },
-  {
-    id: 'group-khadijah',
-    nama: 'Ranap Khadijah',
-    sheets: [
+      { id: 'ranap-aisyah', label: 'Ranap Aisyah', defaultTT: 14 },
+      { id: 'ranap-fatimah', label: 'Ranap Fatimah', defaultTT: 12 },
+      { id: 'ranap-usman', label: 'Ranap Usman', defaultTT: 10 },
       { id: 'ranap-khadijah-dewasa', label: 'Ranap Khadijah', defaultTT: 4 },
-      { id: 'ranap-khadijah-bayi', label: 'Ruang Perinatologi', defaultTT: 1 },
-    ],
-  },
-  {
-    id: 'group-usman',
-    nama: 'Ranap Usman',
-    sheets: [
-      { id: 'ranap-usman', label: 'Ranap Usman', defaultTT: 11 },
-      {
-        id: 'ranap-usman-isolasi',
-        label: 'Ranap Usman Isolasi',
-        defaultTT: 6,
-      },
     ],
   },
   {
     id: 'group-icu',
     nama: 'ICU',
-    sheets: [{ id: 'ranap-icu', label: 'ICU', defaultTT: 5 }],
+    sheets: [{ id: 'ranap-icu', label: 'ICU', defaultTT: 6 }],
+  },
+  {
+    id: 'group-perinatologi',
+    nama: 'Perinatologi',
+    sheets: [{ id: 'ranap-khadijah-bayi', label: 'Perinatologi', defaultTT: 1 }],
+  },
+  {
+    id: 'group-isolasi',
+    nama: 'Isolasi',
+    sheets: [{ id: 'ranap-usman-isolasi', label: 'Isolasi', defaultTT: 6 }],
   },
 ];
 
@@ -252,6 +241,9 @@ export function getCensusSheetLabel(sheetId: string): string {
   for (const group of CENSUS_WARD_GROUPS) {
     const found = group.sheets.find((s) => s.id === sheetId);
     if (found) return found.label;
+  }
+  if (sheetId === 'ranap-aisyah-anak' || sheetId === 'ranap-aisyah-dewasa') {
+    return 'Ranap Aisyah';
   }
   return sheetId;
 }
@@ -499,6 +491,45 @@ export function getRecordUnitName(
   return fromSheet !== rec.ruangId ? fromSheet : rec.ruangId;
 }
 
+export const CENSUS_REPORT_SIRS_GROUPS: ReadonlyArray<{
+  id: string;
+  nama: string;
+  kelas: string;
+  wardIds: string[];
+}> = [
+  {
+    id: 'sirs-umum',
+    nama: 'UMUM',
+    kelas: 'Aisyah, Fatimah, Usman Non-Isolasi & Khadijah',
+    wardIds: [
+      'ranap-aisyah-anak',
+      'ranap-aisyah-dewasa',
+      'ranap-aisyah',
+      'ranap-fatimah',
+      'ranap-usman',
+      'ranap-khadijah-dewasa',
+    ],
+  },
+  {
+    id: 'sirs-icu',
+    nama: 'ICU',
+    kelas: 'ICU, HCU & PICU · Non Kelas',
+    wardIds: ['ranap-icu'],
+  },
+  {
+    id: 'sirs-perinatologi',
+    nama: 'PERINATOLOGI',
+    kelas: 'Ruang Bayi · Non Kelas',
+    wardIds: ['ranap-khadijah-bayi'],
+  },
+  {
+    id: 'sirs-isolasi',
+    nama: 'ISOLASI',
+    kelas: 'Ranap Usman Isolasi · Non Kelas',
+    wardIds: ['ranap-usman-isolasi'],
+  },
+];
+
 export const REPORTING_WARD_GROUPS: Record<
   string,
   { id: string; nama: string; kelas: string; childIds: string[] }
@@ -723,7 +754,177 @@ export interface OutpatientExpeditionRow {
   simrsSynced?: boolean;
 }
 
-export type VisitReportSheetTab = 'kunjungan_rajal_ranap' | 'kota_luar_kota';
+export type VisitReportSheetTab =
+  | 'kunjungan_rajal_ranap'
+  | 'kota_luar_kota'
+  | 'ktp_kk';
+
+export type CensusReportSheetTab =
+  | 'rekap_sensus'
+  | 'rl31_indikator'
+  | 'rekap_smf';
+
+export type SmfCategoryId =
+  | 'penyakit_dalam'
+  | 'bedah'
+  | 'saraf'
+  | 'anak'
+  | 'obgyn'
+  | 'umum_lainnya';
+
+export interface SmfCensusRow {
+  no: number;
+  smfId: SmfCategoryId;
+  label: string;
+  doctors: string[];
+  pasienAwal: number;
+  pasienMasuk: number;
+  keluarHidup: number;
+  matiKurang48: number;
+  matiLebih48: number;
+  pasienMati: number;
+  keluarHidupDanMati: number;
+  hariPerawatan: number;
+  lamaDirawat: number;
+  masukKeluarHariSama: number;
+  pasienSisa: number;
+  alos: number | null; // hari
+  ndr: number | null; // ‰ (per 1000 keluar)
+  gdr: number | null; // ‰ (per 1000 keluar)
+}
+
+export interface SmfCensusReportPayload {
+  startDate: string;
+  endDate: string;
+  periodDays: number;
+  periodLabel: string;
+  bannerLabel: string;
+  source: 'simrs' | 'cache' | 'local';
+  offline?: boolean;
+  fromCache?: boolean;
+  generatedAt: string;
+  recordedDatesCount: number;
+  rows: SmfCensusRow[];
+  totals: {
+    pasienAwal: number;
+    pasienMasuk: number;
+    keluarHidup: number;
+    matiKurang48: number;
+    matiLebih48: number;
+    pasienMati: number;
+    keluarHidupDanMati: number;
+    hariPerawatan: number;
+    lamaDirawat: number;
+    masukKeluarHariSama: number;
+    pasienSisa: number;
+    alos: number | null;
+    ndr: number | null;
+    gdr: number | null;
+  };
+}
+
+export type Rl31ServiceCategory =
+  | 'non_intensif'
+  | 'icu'
+  | 'nicu'
+  | 'picu'
+  | 'intensif_lainnya';
+
+export interface Rl31ServiceCategoryRow {
+  no: number;
+  category: Rl31ServiceCategory;
+  label: string;
+  description: string;
+  jumlahTT: number;
+  hariPerawatan: number;
+  lamaDirawat: number;
+  keluarHidup: number;
+  matiKurang48: number;
+  matiLebih48: number;
+  pasienMati: number;
+  keluarHidupDanMati: number;
+  pasienAwal: number;
+  pasienMasuk: number;
+  pasienPindahan: number;
+  pasienDipindahkan: number;
+  pasienSisa: number;
+  masukKeluarHariSama: number;
+  bor: number | null; // %
+  alos: number | null; // hari
+  bto: number | null; // kali
+  toi: number | null; // hari
+  ndr: number | null; // ‰ (per 1000 keluar)
+  gdr: number | null; // ‰ (per 1000 keluar)
+  includedRooms?: string[];
+}
+
+export interface Rl31AverageRow {
+  no: 77;
+  label: 'Rata-rata';
+  bor: number | null;
+  alos: number | null;
+  bto: number | null;
+  toi: number | null;
+  ndr: number | null;
+  gdr: number | null;
+  filledCounts: {
+    bor: number;
+    alos: number;
+    bto: number;
+    toi: number;
+    ndr: number;
+    gdr: number;
+  };
+}
+
+export interface Rl31ReportPayload {
+  startDate: string;
+  endDate: string;
+  periodDays: number;
+  periodLabel: string;
+  bannerLabel: string;
+  source: 'simrs' | 'cache' | 'local';
+  offline?: boolean;
+  fromCache?: boolean;
+  generatedAt: string;
+  recordedDatesCount: number;
+  totalTT: number;
+  rows: Rl31ServiceCategoryRow[];
+  average: Rl31AverageRow;
+}
+
+export type KtpKkServiceFilter = 'all' | 'ranap' | 'rajal';
+
+export interface SimrsKtpKkPatientRow {
+  noRawat: string;
+  noRM: string;
+  namaPasien: string;
+  alamat: string;
+  layanan: 'ranap' | 'rajal';
+  tglMasuk: string;
+  jamMasuk: string;
+  tglKeluar: string;
+  jamKeluar: string;
+  totalBiaya: number;
+  lamaRawat: number | null;
+  diagnosaKode?: string;
+  diagnosaNama?: string;
+  diagnosa?: string;
+  namaDpjp: string;
+  unitNama?: string;
+  statusPulang?: string;
+}
+
+export interface SimrsKtpKkReportPayload {
+  startDate: string;
+  endDate: string;
+  periodLabel: string;
+  source: 'simrs' | 'cache';
+  offline?: boolean;
+  fromCache?: boolean;
+  generatedAt: string;
+  rows: SimrsKtpKkPatientRow[];
+}
 
 export interface VisitReportCountsRow {
   id: string;
@@ -772,6 +973,7 @@ export interface MedikaStoreState {
   visitReports: HospitalVisitReportsData;
   manualVisitReportRowKeys?: string[];
   manualCityVisitKeys?: string[];
+  ktpKkKeterangan?: Record<string, string>;
   optimusBundles?: Record<string, OptimusRekamMedisBundle>;
   wards: WardMaster[];
   doctors: DoctorMaster[];

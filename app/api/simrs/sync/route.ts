@@ -29,9 +29,9 @@ import {
 } from '@/lib/simrs-db';
 import {
   mergeSimrsAssemblingRecords,
-  mergeSimrsCensusSheet,
   mergeSimrsExpeditionRows,
   mergeSimrsVisitReports,
+  reconcileSyncedCensusSheets,
 } from '@/lib/simrs-mapping';
 import {
   applySimrsMutation,
@@ -196,10 +196,14 @@ export async function POST(request: Request) {
           );
           return {
             dailySheets: [] as DailyCensusSheet[],
+            todaySheets: [] as DailyCensusSheet[],
             periodData: null as {
               sheets: DailyCensusSheet[];
               entries: DailyCensusEntry[];
+              coveredRange: { startDate: string; endDate: string };
             } | null,
+            needSeparateTargetDaily: false,
+            needSeparateTodayDaily: false,
             expeditionRows: [] as typeof currentState.expeditionRows,
             visitReports,
             assemblingRecords: [] as typeof currentState.records,
@@ -207,8 +211,27 @@ export async function POST(request: Request) {
           };
         }
 
+        const periodRange = body.reportPeriod
+          ? (() => {
+              const meta = getCensusReportPeriodMeta(body.reportPeriod);
+              const effEnd =
+                meta.endDate > todayIso && meta.startDate <= todayIso
+                  ? todayIso
+                  : meta.endDate;
+              return { startDate: meta.startDate, endDate: effEnd };
+            })()
+          : null;
+        const periodCoversDate = (d: string) =>
+          Boolean(
+            periodRange && d >= periodRange.startDate && d <= periodRange.endDate
+          );
+        const needSeparateTargetDaily = !periodCoversDate(targetDate);
+        const needSeparateTodayDaily =
+          todayIso !== targetDate && !periodCoversDate(todayIso);
+
         const [
           dailySheets,
+          todaySheets,
           periodData,
           expeditionRows,
           visitReports,
@@ -217,7 +240,12 @@ export async function POST(request: Request) {
           rmeRecapCache,
           topDiseasesCache,
         ] = await Promise.all([
-          pullDailyCensusSheetsFromSimrs(conn, targetDate, wardBedMap),
+          needSeparateTargetDaily
+            ? pullDailyCensusSheetsFromSimrs(conn, targetDate, wardBedMap)
+            : Promise.resolve([] as DailyCensusSheet[]),
+          needSeparateTodayDaily
+            ? pullDailyCensusSheetsFromSimrs(conn, todayIso, wardBedMap)
+            : Promise.resolve([] as DailyCensusSheet[]),
           body.reportPeriod
             ? pullPeriodCensusFromSimrs(
                 conn,
@@ -257,7 +285,10 @@ export async function POST(request: Request) {
 
         return {
           dailySheets,
+          todaySheets,
           periodData,
+          needSeparateTargetDaily,
+          needSeparateTodayDaily,
           expeditionRows,
           visitReports,
           assemblingRecords,
@@ -300,27 +331,34 @@ export async function POST(request: Request) {
       });
     }
 
-    // Merge incoming sheets (both targetDate & optional period sheets) with local hybrid overrides
-    const sheetByKey = new Map<string, DailyCensusSheet>();
-    for (const s of currentState.censusSheets) {
-      sheetByKey.set(`${s.ruangId}::${s.tanggal}`, s);
+    // Reconcile incoming sheets atomically across covered ranges (clearing stale SIMRS-only sheets, preserving manual rows)
+    const syncedAtIso = new Date().toISOString();
+    const coveredRanges: Array<{ startDate: string; endDate: string }> = [];
+    if (pulled.periodData?.coveredRange) {
+      coveredRanges.push(pulled.periodData.coveredRange);
     }
-    const censusByKey = new Map<string, DailyCensusEntry>();
-    for (const c of currentState.census) {
-      censusByKey.set(`${c.ruangId}::${c.tanggal}`, c);
+    if (pulled.needSeparateTargetDaily) {
+      coveredRanges.push({ startDate: targetDate, endDate: targetDate });
+    }
+    if (pulled.needSeparateTodayDaily) {
+      coveredRanges.push({ startDate: todayIso, endDate: todayIso });
     }
 
     const incomingSheets: DailyCensusSheet[] = [
       ...(pulled.periodData?.sheets ?? []),
       ...pulled.dailySheets,
+      ...(pulled.todaySheets ?? []),
     ];
 
-    for (const inc of incomingSheets) {
-      const key = `${inc.ruangId}::${inc.tanggal}`;
-      const merged = mergeSimrsCensusSheet(sheetByKey.get(key), inc);
-      sheetByKey.set(key, merged);
-      censusByKey.set(key, syncSheetToDailyCensusEntry(merged, actorName));
-    }
+    const reconciledCensus = reconcileSyncedCensusSheets({
+      existingSheets: currentState.censusSheets,
+      existingCensus: currentState.census,
+      incomingSheets,
+      coveredRanges,
+      todayIso,
+      syncedAtIso,
+      buildEntry: (sheet) => syncSheetToDailyCensusEntry(sheet, actorName),
+    });
 
     const mergedExpeditionRows = mergeSimrsExpeditionRows(
       currentState.expeditionRows,
@@ -341,8 +379,8 @@ export async function POST(request: Request) {
     const nextState = {
       ...currentState,
       records: mergedRecords,
-      censusSheets: Array.from(sheetByKey.values()),
-      census: Array.from(censusByKey.values()),
+      censusSheets: reconciledCensus.censusSheets,
+      census: reconciledCensus.census,
       expeditionRows: mergedExpeditionRows,
       visitReports: mergeSimrsVisitReports(
         currentState.visitReports,

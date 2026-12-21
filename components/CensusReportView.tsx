@@ -453,7 +453,7 @@ export default function CensusReportView({
         </div>
       </div>
 
-      {/* Main Excel-Style Official Recap Worksheet Card */}
+      {/* Main Excel-Style Official Recap Worksheet Card (Rekap Sensus 21 Kolom) */}
       <div className="rounded-[18px] border-2 border-black bg-white p-2.5 sm:p-4 shadow-sm">
         {/* Top Period Banner matching reference sheet */}
         <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b-2 border-[#02499C] pb-2">
@@ -707,22 +707,22 @@ export default function CensusReportView({
         </div>
 
         {/* Lower Summary Section: Exact Image 2 KET / TT / JML TT / BOR-GDR Table + Formula Reference */}
-        <div className="mt-4 grid grid-cols-1 lg:grid-cols-[minmax(360px,460px)_1fr] gap-4 items-start">
+        <div className="mt-4 grid grid-cols-1 lg:grid-cols-[minmax(475px,530px)_1fr] gap-4 items-start">
           {/* Left: Exact Excel KET + Bed Capacity Breakdown + Hospital Indicators */}
           <div className="no-scrollbar overflow-x-auto">
             <table
               aria-label="Keterangan Kapasitas Tempat Tidur dan Indikator BOR LOS TOI BTO NDR GDR"
-              className="w-full min-w-[340px] border-collapse border border-black text-xs"
+              className="w-full min-w-[460px] border-collapse border border-black text-xs"
             >
               <tbody>
                 <tr className="bg-[#EEF4FF]">
-                  <td className="border border-black px-2.5 py-1.5 font-bold text-[#000000] uppercase">
+                  <td className="border border-black px-2.5 py-1.5 font-bold text-[#000000] uppercase whitespace-nowrap">
                     KET :
                   </td>
-                  <td className="border border-black px-2.5 py-1.5 text-center font-bold text-[#000000] w-[96px]">
+                  <td className="border border-black px-2.5 py-1.5 text-center font-bold text-[#000000] w-[225px]">
                     TT
                   </td>
-                  <td className="border border-black px-2.5 py-1.5 text-center font-mono text-sm font-extrabold text-[#DC2626] tabular-nums w-[88px]">
+                  <td className="border border-black px-2.5 py-1.5 text-center font-mono text-sm font-extrabold text-[#DC2626] tabular-nums w-[76px]">
                     {report.totalTT}
                   </td>
                 </tr>
@@ -737,10 +737,10 @@ export default function CensusReportView({
                 {/* Per-Ward Bed Capacity Rows synced automatically from Master Ruang Perawatan */}
                 {report.rows.map((row) => (
                   <tr key={`tt-${row.wardId}`} className="bg-white hover:bg-[#F8FAFF]">
-                    <td className="border border-black px-2.5 py-1 font-bold text-[#000000] uppercase text-[11px]">
+                    <td className="border border-black px-2.5 py-1 font-bold text-[#000000] uppercase text-[11px] whitespace-nowrap">
                       JML TT {row.wardName}
                     </td>
-                    <td className="border border-black px-2 py-1 text-center text-[10px] text-[#64748B]">
+                    <td className="border border-black px-2.5 py-1 text-center text-[10px] leading-snug text-[#64748B]">
                       {row.wardKelas}
                     </td>
                     <td className="border border-black px-2.5 py-1 text-center font-mono text-sm font-bold text-[#DC2626] tabular-nums">
@@ -774,12 +774,12 @@ export default function CensusReportView({
                   {
                     code: 'NDR',
                     value: formatIdDecimal(report.indicators.ndr, 2),
-                    unit: '%',
+                    unit: '‰',
                   },
                   {
                     code: 'GDR',
                     value: formatIdDecimal(report.indicators.gdr, 2),
-                    unit: '%',
+                    unit: '‰',
                   },
                 ].map((metric) => (
                   <tr key={metric.code} className="bg-[#FFF9F9]">
@@ -850,14 +850,25 @@ export default function CensusReportView({
                 <span className="text-[#64748B]">(Ideal: 1–3 hr)</span>
               </p>
               <p>
-                <span className="font-bold text-[#02499C]">BTO</span> = Keluar (H+M) ÷ Jumlah TT
+                <span className="font-bold text-[#02499C]">BTO</span> = Keluar (H+M) ÷ Jumlah TT{' '}
+                <span className="text-[#64748B]">(Ideal: 2–4/bln · 40–50/thn)</span>
               </p>
               <p>
-                <span className="font-bold text-[#02499C]">NDR</span> = (Mati ≥48j ÷ Keluar H+M) × 100%
+                <span className="font-bold text-[#02499C]">NDR</span> = (Mati ≥48j ÷ Keluar H+M) × 1000‰{' '}
+                <span className="text-[#64748B]">(Ideal: &lt; 25‰)</span>
               </p>
               <p>
-                <span className="font-bold text-[#02499C]">GDR</span> = (Total Mati ÷ Keluar H+M) × 100%
+                <span className="font-bold text-[#02499C]">GDR</span> = (Total Mati ÷ Keluar H+M) × 1000‰{' '}
+                <span className="text-[#64748B]">(Ideal: ≤ 45‰)</span>
               </p>
+              <div className="sm:col-span-2 border-t border-[#E2E8F0] pt-1.5 text-[10.5px] leading-relaxed text-[#475569] space-y-0.5">
+                <p>
+                  <span className="font-bold text-black">Hari Perawatan (HP)</span> = Pasien Sisa (jam 24.00) + Masuk &amp; Keluar hari sama
+                </p>
+                <p>
+                  <span className="font-bold text-black">Lama Dirawat (LD)</span> = Tanggal Keluar − Tanggal Masuk.
+                </p>
+              </div>
             </div>
           </div>
         </div>

@@ -2,6 +2,7 @@ import type { Connection, RowDataPacket } from 'mysql2/promise';
 import {
   CENSUS_WARD_GROUPS,
   TOP_DISEASE_RANAP_ROOMS,
+  consolidateWardsForReporting,
   type CensusDipindahkanPatientRow,
   type CensusKeluarPatientRow,
   type CensusMasukPatientRow,
@@ -14,22 +15,41 @@ import {
   type MedicalRecordFile,
   type OptimusRekamMedisBundle,
   type OutpatientExpeditionRow,
+  type Rl31ReportPayload,
+  type Rl31ServiceCategory,
+  type SimrsKtpKkPatientRow,
+  type SimrsKtpKkReportPayload,
   type SimrsPendingMutation,
+  type SmfCategoryId,
+  type SmfCensusReportPayload,
   type TopDiseaseCategory,
   type TopDiseaseRoomSummary,
   type TopDiseaseRow,
   type TopDiseasesCategorySummary,
   type TopDiseasesReportPayload,
   type VisitReportCountsRow,
+  type WardMaster,
   mapPaymentLabelToSimrsKdPj,
   mapSimrsPenjabToPaymentLabel,
   resolveReportingWardId,
 } from './rm-types';
 import {
   MONTH_NAMES_ID,
+  RL31_SERVICE_CATEGORY_DEFS,
+  SMF_CATEGORY_DEFS,
+  type LiveBedOccupancyPayload,
+  type Rl31CategoryRawStats,
+  type SmfCategoryRawStats,
   type TopDiseaseAccumulator,
+  type WardOccupancyRow,
   accumulateTopDiseaseEntry,
+  buildRl31RowFromAccumulators,
+  buildSmfRowFromAccumulators,
+  calculateDaysBetween,
+  computeRl31AverageRow,
+  finalizeSmfReportTotals,
   finalizeTopDiseaseBucket,
+  formatPatientFullAddress,
   formatPeriodKey,
   getCensusReportPeriodMeta,
   getLocalDateTimeSql,
@@ -55,12 +75,14 @@ import {
   isDalamKotaSukabumi,
   isValidSqlDate,
   mapDischargeWayToSimrsSttsPulang,
+  mapSimrsBangsalToRl31Category,
   mapSimrsBangsalToSheetId,
   mapSimrsKelasToCensusClass,
   mapSimrsPenjabToVisitColumn,
   mapSimrsPoliToExpeditionPoli,
   mapSimrsPoliToKlpcmUnit,
   mapSimrsPoliToVisitReportRowId,
+  mapSimrsSpecialistToSmfId,
   resolveSimrsDoctorForKlpcm,
 } from './simrs-mapping';
 import { getCensusSheetLabel } from './rm-types';
@@ -183,30 +205,19 @@ export async function fetchSheetBedCapacities(
      GROUP BY b.kd_bangsal, b.nm_bangsal`
   );
 
-  let totalAisyahBeds = 0;
   for (const r of rows) {
-    const mapped = mapSimrsBangsalToSheetId(
+    const rawMapped = mapSimrsBangsalToSheetId(
       r.kd_bangsal,
       r.nm_bangsal ?? '',
       25
     );
-    if (!mapped) continue;
+    if (!rawMapped) continue;
+    const mapped =
+      rawMapped === 'ranap-aisyah-anak' || rawMapped === 'ranap-aisyah-dewasa'
+        ? 'ranap-aisyah'
+        : rawMapped;
     const bedCount = Number(r.total_tt) || 0;
-    if (mapped === 'ranap-aisyah-dewasa') {
-      totalAisyahBeds += bedCount;
-    } else {
-      counts.set(mapped, (counts.get(mapped) ?? 0) + bedCount);
-    }
-  }
-
-  if (totalAisyahBeds > 0) {
-    const anakDefault = defaults.get('ranap-aisyah-anak') ?? 4;
-    const anakBeds = Math.min(anakDefault, totalAisyahBeds);
-    counts.set('ranap-aisyah-anak', anakBeds);
-    counts.set(
-      'ranap-aisyah-dewasa',
-      Math.max(1, totalAisyahBeds - anakBeds)
-    );
+    counts.set(mapped, (counts.get(mapped) ?? 0) + bedCount);
   }
 
   for (const [id, fallback] of defaults.entries()) {
@@ -325,11 +336,15 @@ function buildDailySheetsFromRows(
       row.tgl_lahir,
       masukTgl || targetDate
     );
-    const sheetId = mapSimrsBangsalToSheetId(
+    const rawSheetId = mapSimrsBangsalToSheetId(
       row.kd_bangsal,
       row.nm_bangsal ?? '',
       ageYears
     );
+    const sheetId =
+      rawSheetId === 'ranap-aisyah-anak' || rawSheetId === 'ranap-aisyah-dewasa'
+        ? 'ranap-aisyah'
+        : rawSheetId;
     if (!sheetId) continue;
     const sheet = sheetMap.get(sheetId);
     if (!sheet) continue;
@@ -411,31 +426,42 @@ function buildDailySheetsFromRows(
         const dipRow: CensusDipindahkanPatientRow = {
           ...baseRow,
           id: `${baseRow.id}-dpd`,
+          simrsFirstMasukTgl: firstMasukTgl,
           pembayaran: payment,
         };
         sheet.dipindahkan.push(dipRow);
       } else if (outcome.section === 'meninggalKurang48') {
+        // Juknis SIRS Rev. 6 RL 3.2 no. 14: Lama Dirawat pasien meninggal juga dihitung (tgl keluar - tgl masuk)
+        const los = calculateDaysBetween(firstMasukTgl, keluarTgl);
         const mkRow: CensusMeninggalPatientRow = {
           ...baseRow,
           id: `${baseRow.id}-mk48`,
+          simrsFirstMasukTgl: firstMasukTgl,
           pembayaran: payment,
+          los,
           diagnosaKeluar: diagnosaText,
         };
         sheet.meninggalKurang48.push(mkRow);
       } else if (outcome.section === 'meninggalLebih48') {
+        const los = calculateDaysBetween(firstMasukTgl, keluarTgl);
         const mlRow: CensusMeninggalPatientRow = {
           ...baseRow,
           id: `${baseRow.id}-ml48`,
+          simrsFirstMasukTgl: firstMasukTgl,
           pembayaran: payment,
+          los,
           diagnosaKeluar: diagnosaText,
         };
         sheet.meninggalLebih48.push(mlRow);
-      } else if (outcome.section === 'keluar') {
-        const losRaw = Number(row.lama);
-        const los = Number.isFinite(losRaw) && losRaw >= 0 ? Math.round(losRaw) : 1;
+      } else if (outcome.section === 'keluar' || (outcome.section === null && isValidSqlDate(keluarTgl))) {
+        // Juknis SIRS Rev. 6 RL 3.2 no. 14: Lama Dirawat = tanggal keluar - tanggal masuk (tanpa +1 hari billing).
+        // If SIMRS has a valid tgl_keluar while stts_pulang is still '-', emit into keluar with empty caraPulang
+        // so sisa(t) === awal(t+1) invariant never loses patients between consecutive days.
+        const los = calculateDaysBetween(firstMasukTgl, keluarTgl);
         const kelRow: CensusKeluarPatientRow = {
           ...baseRow,
           id: `${baseRow.id}-klr`,
+          simrsFirstMasukTgl: firstMasukTgl,
           pembayaran: payment,
           los,
           diagnosaKeluar: diagnosaText,
@@ -492,13 +518,18 @@ export async function pullPeriodCensusFromSimrs(
   selection: CensusReportPeriodSelection,
   activeStaffName: string,
   wardBedOverrides?: Map<string, number>
-): Promise<{ sheets: DailyCensusSheet[]; entries: DailyCensusEntry[] }> {
+): Promise<{
+  sheets: DailyCensusSheet[];
+  entries: DailyCensusEntry[];
+  coveredRange: { startDate: string; endDate: string };
+}> {
   const meta = getCensusReportPeriodMeta(selection);
   const todayIso = getLocalTodayIso();
   const effectiveEnd =
     meta.endDate > todayIso && meta.startDate <= todayIso
       ? todayIso
       : meta.endDate;
+  const coveredRange = { startDate: meta.startDate, endDate: effectiveEnd };
 
   const bedCapacities = resolveConfiguredSheetCapacities(wardBedOverrides);
   const rows = await queryInpatientStaysForWindow(
@@ -508,7 +539,7 @@ export async function pullPeriodCensusFromSimrs(
   );
 
   if (rows.length === 0) {
-    return { sheets: [], entries: [] };
+    return { sheets: [], entries: [], coveredRange };
   }
 
   const dates = listDatesInRange(meta.startDate, effectiveEnd);
@@ -540,7 +571,145 @@ export async function pullPeriodCensusFromSimrs(
     }
   }
 
-  return { sheets, entries };
+  return { sheets, entries, coveredRange };
+}
+
+export interface ActiveStayOccupancyInput {
+  no_rawat: string;
+  kd_kamar: string;
+  kd_bangsal: string;
+  nm_bangsal: string | null;
+  umurdaftar: number | null;
+  sttsumur: string | null;
+  tgl_lahir: string | null;
+  tgl_masuk: string | null;
+}
+
+interface RawActiveStayOccupancyRow extends RowDataPacket, ActiveStayOccupancyInput {}
+
+interface RawKamarIsiCountRow extends RowDataPacket {
+  isi_cnt: number;
+}
+
+/**
+ * Pure builder mapping live active `kamar_inap` rows into consolidated Dashboard rooms
+ * using the hospital's official SK bed capacities (`wards`, keeping Perinatologi = 1 TT, total = 53 TT).
+ * Deduplicates by `no_rawat` (keeping the first row in the DESC-ordered array).
+ */
+export function buildLiveBedOccupancyFromSimrsRows(
+  activeStays: ActiveStayOccupancyInput[],
+  wards: WardMaster[],
+  syncedAtIso: string,
+  options?: { kamarStatusIsiTotal?: number; todayIso?: string }
+): LiveBedOccupancyPayload {
+  const refDate = options?.todayIso ?? getLocalTodayIso();
+  const seenNoRawat = new Set<string>();
+  const occupiedByWard = new Map<string, number>();
+
+  for (const stay of activeStays) {
+    const nr = (stay.no_rawat ?? '').trim();
+    if (nr && seenNoRawat.has(nr)) continue;
+    if (nr) seenNoRawat.add(nr);
+
+    const masukTgl = isValidSqlDate(stay.tgl_masuk)
+      ? String(stay.tgl_masuk).slice(0, 10)
+      : refDate;
+    const ageYears = computePatientAgeYears(
+      stay.umurdaftar,
+      stay.sttsumur,
+      stay.tgl_lahir,
+      masukTgl
+    );
+    const rawSheetId = mapSimrsBangsalToSheetId(
+      stay.kd_bangsal,
+      stay.nm_bangsal ?? '',
+      ageYears
+    );
+    if (!rawSheetId) continue;
+    const targetWardId = resolveReportingWardId(rawSheetId);
+    occupiedByWard.set(targetWardId, (occupiedByWard.get(targetWardId) ?? 0) + 1);
+  }
+
+  const consolidatedWards = consolidateWardsForReporting(wards);
+  const rows: WardOccupancyRow[] = consolidatedWards.map((ward) => {
+    const kapasitasTT = Math.max(0, ward.jumlahTT);
+    const terisi = occupiedByWard.get(ward.id) ?? 0;
+    const kosong = Math.max(0, kapasitasTT - terisi);
+    const occupancyPct =
+      kapasitasTT > 0
+        ? Math.min(100, Math.round((terisi / kapasitasTT) * 1000) / 10)
+        : 0;
+    return {
+      wardId: ward.id,
+      nama: ward.nama,
+      kelas: ward.kelas,
+      kapasitasTT,
+      terisi,
+      kosong,
+      occupancyPct,
+      tanggalData: refDate,
+    };
+  });
+
+  const totalTerisi = rows.reduce((sum, r) => sum + r.terisi, 0);
+  const totalTT = rows.reduce((sum, r) => sum + r.kapasitasTT, 0);
+
+  return {
+    rows,
+    totalTerisi,
+    totalTT,
+    kamarStatusIsiTotal: options?.kamarStatusIsiTotal,
+    syncedAt: syncedAtIso,
+    source: 'simrs',
+  };
+}
+
+/**
+ * Lightweight realtime query returning active inpatient bed occupancy straight from SIMRS Khanza `kamar_inap`.
+ */
+export async function pullLiveBedOccupancyFromSimrs(
+  conn: Connection,
+  wards: WardMaster[]
+): Promise<LiveBedOccupancyPayload> {
+  const [stayRows] = await conn.query<RawActiveStayOccupancyRow[]>(
+    `SELECT
+       ki.no_rawat,
+       ki.kd_kamar,
+       ki.tgl_masuk,
+       rp.umurdaftar,
+       rp.sttsumur,
+       p.tgl_lahir,
+       k.kd_bangsal,
+       b.nm_bangsal
+     FROM kamar_inap ki
+     JOIN reg_periksa rp ON rp.no_rawat = ki.no_rawat
+     JOIN pasien p ON p.no_rkm_medis = rp.no_rkm_medis
+     JOIN kamar k ON k.kd_kamar = ki.kd_kamar
+     JOIN bangsal b ON b.kd_bangsal = k.kd_bangsal
+     WHERE (ki.tgl_keluar IS NULL OR ki.tgl_keluar = '0000-00-00')
+       AND (ki.stts_pulang IS NULL OR ki.stts_pulang = '' OR ki.stts_pulang = '-')
+     ORDER BY ki.tgl_masuk DESC, ki.jam_masuk DESC`
+  );
+
+  let kamarStatusIsiTotal: number | undefined;
+  try {
+    const [isiRows] = await conn.query<RawKamarIsiCountRow[]>(
+      `SELECT COUNT(k.kd_kamar) AS isi_cnt
+       FROM kamar k
+       JOIN bangsal b ON b.kd_bangsal = k.kd_bangsal
+       WHERE b.status = '1' AND k.statusdata = '1' AND k.status = 'ISI'`
+    );
+    kamarStatusIsiTotal = Number(isiRows[0]?.isi_cnt ?? 0);
+  } catch {
+    // Audit metric optional
+  }
+
+  return buildLiveBedOccupancyFromSimrsRows(
+    stayRows,
+    wards,
+    new Date().toISOString(),
+    { kamarStatusIsiTotal, todayIso: getLocalTodayIso() }
+  );
 }
 
 export async function pullExpeditionRowsFromSimrs(
@@ -2206,4 +2375,1135 @@ export async function pullOptimusRanapQualityFromSimrs(
   };
 
   return buildSimrsOptimusBundleFromSnapshots(periodKey, snapshots, adoption);
+}
+
+interface RawKtpKkRanapRow extends RowDataPacket {
+  no_rawat: string;
+  no_rkm_medis: string;
+  nm_pasien: string;
+  alamat: string | null;
+  nm_kel: string | null;
+  nm_kec: string | null;
+  nm_kab: string | null;
+  tgl_registrasi: string | null;
+  jam_reg: string | null;
+  reg_dokter_nm: string | null;
+  ki_tgl_masuk: string | null;
+  ki_jam_masuk: string | null;
+  ki_tgl_keluar: string | null;
+  ki_jam_keluar: string | null;
+  lama: number | null;
+  stts_pulang: string | null;
+  nm_bangsal: string | null;
+  piutang_total: number | null;
+  diagnosa_awal: string | null;
+  diagnosa_akhir: string | null;
+}
+
+interface RawKtpKkRalanRow extends RowDataPacket {
+  no_rawat: string;
+  no_rkm_medis: string;
+  nm_pasien: string;
+  alamat: string | null;
+  nm_kel: string | null;
+  nm_kec: string | null;
+  nm_kab: string | null;
+  tgl_registrasi: string | null;
+  jam_reg: string | null;
+  nm_dokter: string | null;
+  nm_poli: string | null;
+  nota_tgl: string | null;
+  nota_jam: string | null;
+  mutasi_kembali: string | null;
+  piutang_total: number | null;
+}
+
+interface RawBillingSumRow extends RowDataPacket {
+  no_rawat: string;
+  total_biaya: number;
+}
+
+interface RawDpjpNameRow extends RowDataPacket {
+  no_rawat: string;
+  nm_dokter: string;
+}
+
+interface RawKtpKkDiagnosaRow extends RowDataPacket {
+  no_rawat: string;
+  status: string | null;
+  prioritas: number | null;
+  kd_penyakit: string | null;
+  nm_penyakit: string | null;
+}
+
+function normalizeSqlDateText(val: unknown): string {
+  const s = String(val ?? '').trim().slice(0, 10);
+  if (!s || s === '0000-00-00' || !isValidSqlDate(s)) return '';
+  return s;
+}
+
+function normalizeSqlTimeText(val: unknown): string {
+  const s = String(val ?? '').trim();
+  if (!s || s === '00:00:00' || s === '-') return '';
+  return s.slice(0, 8);
+}
+
+/**
+ * Pulls Ranap & Rajal patients guaranteed by KTP dan KK (`kd_pj = 'A03'` / `'KTP dan KK'`)
+ * from SIMRS Khanza including address, entry/exit timestamps, total billing cost, length of stay, and DPJP.
+ */
+export async function pullKtpKkPatientsFromSimrs(
+  conn: Connection,
+  startDate: string,
+  endDate: string,
+  periodLabel: string
+): Promise<SimrsKtpKkReportPayload> {
+  const ktpCondition = `(rp.kd_pj = 'A03' OR UPPER(COALESCE(pj.png_jawab, '')) LIKE '%KTP%KK%' OR UPPER(COALESCE(pj.png_jawab, '')) LIKE '%KTP DAN KK%')`;
+
+  const [ranapLegs, ralanRows] = await Promise.all([
+    conn
+      .query<RawKtpKkRanapRow[]>(
+        `SELECT
+           rp.no_rawat,
+           rp.no_rkm_medis,
+           p.nm_pasien,
+           p.alamat,
+           kel.nm_kel,
+           kec.nm_kec,
+           kab.nm_kab,
+           DATE_FORMAT(rp.tgl_registrasi, '%Y-%m-%d') AS tgl_registrasi,
+           TIME_FORMAT(rp.jam_reg, '%H:%i:%s') AS jam_reg,
+           dr.nm_dokter AS reg_dokter_nm,
+           DATE_FORMAT(ki.tgl_masuk, '%Y-%m-%d') AS ki_tgl_masuk,
+           TIME_FORMAT(ki.jam_masuk, '%H:%i:%s') AS ki_jam_masuk,
+           DATE_FORMAT(ki.tgl_keluar, '%Y-%m-%d') AS ki_tgl_keluar,
+           TIME_FORMAT(ki.jam_keluar, '%H:%i:%s') AS ki_jam_keluar,
+           ki.lama,
+           ki.stts_pulang,
+           ki.diagnosa_awal,
+           ki.diagnosa_akhir,
+           b.nm_bangsal,
+           pp.totalpiutang AS piutang_total
+         FROM reg_periksa rp
+         JOIN pasien p ON p.no_rkm_medis = rp.no_rkm_medis
+         LEFT JOIN kelurahan kel ON kel.kd_kel = p.kd_kel
+         LEFT JOIN kecamatan kec ON kec.kd_kec = p.kd_kec
+         LEFT JOIN kabupaten kab ON kab.kd_kab = p.kd_kab
+         LEFT JOIN penjab pj ON pj.kd_pj = rp.kd_pj
+         LEFT JOIN dokter dr ON dr.kd_dokter = rp.kd_dokter
+         JOIN kamar_inap ki ON ki.no_rawat = rp.no_rawat
+         LEFT JOIN kamar k ON k.kd_kamar = ki.kd_kamar
+         LEFT JOIN bangsal b ON b.kd_bangsal = k.kd_bangsal
+         LEFT JOIN piutang_pasien pp ON pp.no_rawat = rp.no_rawat
+         WHERE ${ktpCondition}
+           AND rp.stts != 'Batal'
+           AND EXISTS (
+             SELECT 1 FROM kamar_inap ki_f
+             WHERE ki_f.no_rawat = rp.no_rawat
+               AND (
+                 ki_f.tgl_keluar BETWEEN ? AND ?
+                 OR (ki_f.tgl_keluar = '0000-00-00' AND ki_f.tgl_masuk BETWEEN ? AND ?)
+               )
+           )
+         ORDER BY rp.no_rawat ASC, ki.tgl_masuk ASC, ki.jam_masuk ASC`,
+        [startDate, endDate, startDate, endDate]
+      )
+      .then(([rows]) => rows)
+      .catch(() => [] as RawKtpKkRanapRow[]),
+    conn
+      .query<RawKtpKkRalanRow[]>(
+        `SELECT
+           rp.no_rawat,
+           rp.no_rkm_medis,
+           p.nm_pasien,
+           p.alamat,
+           kel.nm_kel,
+           kec.nm_kec,
+           kab.nm_kab,
+           DATE_FORMAT(rp.tgl_registrasi, '%Y-%m-%d') AS tgl_registrasi,
+           TIME_FORMAT(rp.jam_reg, '%H:%i:%s') AS jam_reg,
+           dr.nm_dokter,
+           po.nm_poli,
+           DATE_FORMAT(nj.tanggal, '%Y-%m-%d') AS nota_tgl,
+           TIME_FORMAT(nj.jam, '%H:%i:%s') AS nota_jam,
+           DATE_FORMAT(mut.kembali, '%Y-%m-%d %H:%i:%s') AS mutasi_kembali,
+           pp.totalpiutang AS piutang_total
+         FROM reg_periksa rp
+         JOIN pasien p ON p.no_rkm_medis = rp.no_rkm_medis
+         LEFT JOIN kelurahan kel ON kel.kd_kel = p.kd_kel
+         LEFT JOIN kecamatan kec ON kec.kd_kec = p.kd_kec
+         LEFT JOIN kabupaten kab ON kab.kd_kab = p.kd_kab
+         LEFT JOIN penjab pj ON pj.kd_pj = rp.kd_pj
+         LEFT JOIN dokter dr ON dr.kd_dokter = rp.kd_dokter
+         LEFT JOIN poliklinik po ON po.kd_poli = rp.kd_poli
+         LEFT JOIN nota_jalan nj ON nj.no_rawat = rp.no_rawat
+         LEFT JOIN mutasi_berkas mut ON mut.no_rawat = rp.no_rawat
+         LEFT JOIN piutang_pasien pp ON pp.no_rawat = rp.no_rawat
+         WHERE ${ktpCondition}
+           AND rp.status_lanjut = 'Ralan'
+           AND rp.stts != 'Batal'
+           AND rp.tgl_registrasi BETWEEN ? AND ?
+         ORDER BY rp.tgl_registrasi DESC, rp.jam_reg DESC`,
+        [startDate, endDate]
+      )
+      .then(([rows]) => rows)
+      .catch(() => [] as RawKtpKkRalanRow[]),
+  ]);
+
+  const ranapByRawat = new Map<
+    string,
+    {
+      first: RawKtpKkRanapRow;
+      last: RawKtpKkRanapRow;
+      totalLama: number;
+      hasOpenStay: boolean;
+    }
+  >();
+  for (const leg of ranapLegs) {
+    const nr = String(leg.no_rawat ?? '').trim();
+    if (!nr) continue;
+    const tKel = normalizeSqlDateText(leg.ki_tgl_keluar);
+    const existing = ranapByRawat.get(nr);
+    if (!existing) {
+      ranapByRawat.set(nr, {
+        first: leg,
+        last: leg,
+        totalLama: Number(leg.lama) || 0,
+        hasOpenStay: tKel === '',
+      });
+    } else {
+      existing.last = leg;
+      existing.totalLama += Number(leg.lama) || 0;
+      if (tKel === '') existing.hasOpenStay = true;
+    }
+  }
+
+  const allRawatList = Array.from(
+    new Set([
+      ...ranapByRawat.keys(),
+      ...ralanRows.map((r) => String(r.no_rawat ?? '').trim()).filter(Boolean),
+    ])
+  );
+
+  const ranapRawatList = Array.from(ranapByRawat.keys());
+
+  const [billingSums, dpjpRows, bayarInapSums, bayarJalanSums, diagnosaRows] =
+    allRawatList.length > 0
+      ? await Promise.all([
+          queryOptionalChunkedRows<RawBillingSumRow>(
+            conn,
+            allRawatList,
+            (p) =>
+              `SELECT no_rawat, SUM(totalbiaya) AS total_biaya FROM billing WHERE no_rawat IN (${p}) GROUP BY no_rawat`
+          ),
+          ranapRawatList.length > 0
+            ? queryOptionalChunkedRows<RawDpjpNameRow>(
+                conn,
+                ranapRawatList,
+                (p) =>
+                  `SELECT dp.no_rawat, d.nm_dokter FROM dpjp_ranap dp JOIN dokter d ON d.kd_dokter = dp.kd_dokter WHERE dp.no_rawat IN (${p})`
+              )
+            : Promise.resolve([] as RawDpjpNameRow[]),
+          ranapRawatList.length > 0
+            ? queryOptionalChunkedRows<RawBillingSumRow>(
+                conn,
+                ranapRawatList,
+                (p) =>
+                  `SELECT no_rawat, SUM(besar_bayar) AS total_biaya FROM detail_nota_inap WHERE no_rawat IN (${p}) GROUP BY no_rawat`
+              )
+            : Promise.resolve([] as RawBillingSumRow[]),
+          queryOptionalChunkedRows<RawBillingSumRow>(
+            conn,
+            allRawatList,
+            (p) =>
+              `SELECT no_rawat, SUM(besar_bayar) AS total_biaya FROM detail_nota_jalan WHERE no_rawat IN (${p}) GROUP BY no_rawat`
+          ),
+          queryOptionalChunkedRows<RawKtpKkDiagnosaRow>(
+            conn,
+            allRawatList,
+            (p) =>
+              `SELECT dp.no_rawat, dp.status, dp.prioritas, dp.kd_penyakit, pen.nm_penyakit
+               FROM diagnosa_pasien dp
+               LEFT JOIN penyakit pen ON pen.kd_penyakit = dp.kd_penyakit
+               WHERE dp.no_rawat IN (${p})
+                 AND TRIM(COALESCE(dp.kd_penyakit, '')) NOT IN ('', '-')
+               ORDER BY dp.prioritas ASC`
+          ),
+        ])
+      : [[], [], [], [], []];
+
+  const billingMap = new Map<string, number>();
+  for (const b of billingSums) {
+    billingMap.set(b.no_rawat, Number(b.total_biaya) || 0);
+  }
+  const bayarInapMap = new Map<string, number>();
+  for (const b of bayarInapSums) {
+    bayarInapMap.set(b.no_rawat, Number(b.total_biaya) || 0);
+  }
+  const bayarJalanMap = new Map<string, number>();
+  for (const b of bayarJalanSums) {
+    bayarJalanMap.set(b.no_rawat, Number(b.total_biaya) || 0);
+  }
+
+  const dpjpMap = new Map<string, string[]>();
+  for (const d of dpjpRows) {
+    const nm = String(d.nm_dokter ?? '').trim();
+    if (!nm) continue;
+    const list = dpjpMap.get(d.no_rawat) ?? [];
+    if (!list.includes(nm)) list.push(nm);
+    dpjpMap.set(d.no_rawat, list);
+  }
+
+  const diagnosaMap = new Map<string, RawKtpKkDiagnosaRow[]>();
+  for (const dg of diagnosaRows) {
+    const nr = String(dg.no_rawat ?? '').trim();
+    if (!nr) continue;
+    const list = diagnosaMap.get(nr) ?? [];
+    list.push(dg);
+    diagnosaMap.set(nr, list);
+  }
+
+  const resolvePatientDiagnosis = (
+    nr: string,
+    preferStatus: 'Ranap' | 'Ralan',
+    fallbackTexts: Array<string | null | undefined> = []
+  ): { diagnosaKode: string; diagnosaNama: string; diagnosa: string } => {
+    const candidates = diagnosaMap.get(nr) ?? [];
+    const sorted = [...candidates].sort((a, b) => {
+      const aMatch = String(a.status ?? '').trim() === preferStatus ? 0 : 1;
+      const bMatch = String(b.status ?? '').trim() === preferStatus ? 0 : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+      return (Number(a.prioritas) || 99) - (Number(b.prioritas) || 99);
+    });
+    const best = sorted[0];
+    if (best) {
+      const kd = String(best.kd_penyakit ?? '').trim();
+      const nm = String(best.nm_penyakit ?? '').trim();
+      if (kd && nm) {
+        return { diagnosaKode: kd, diagnosaNama: nm, diagnosa: `${kd} - ${nm}` };
+      }
+      if (kd) {
+        return { diagnosaKode: kd, diagnosaNama: '', diagnosa: kd };
+      }
+    }
+    for (const raw of fallbackTexts) {
+      const txt = String(raw ?? '').trim();
+      if (txt && txt !== '-') {
+        return { diagnosaKode: '', diagnosaNama: txt, diagnosa: txt };
+      }
+    }
+    return { diagnosaKode: '', diagnosaNama: '', diagnosa: '-' };
+  };
+
+  const combinedRows: SimrsKtpKkPatientRow[] = [];
+
+  for (const [nr, ep] of ranapByRawat.entries()) {
+    const { first, last, totalLama, hasOpenStay } = ep;
+    const tglMasuk =
+      normalizeSqlDateText(first.ki_tgl_masuk) ||
+      normalizeSqlDateText(first.tgl_registrasi);
+    const jamMasuk =
+      normalizeSqlTimeText(first.ki_jam_masuk) ||
+      normalizeSqlTimeText(first.jam_reg);
+    const tglKeluar = hasOpenStay ? '' : normalizeSqlDateText(last.ki_tgl_keluar);
+    const jamKeluar = hasOpenStay ? '' : normalizeSqlTimeText(last.ki_jam_keluar);
+
+    const billVal = billingMap.get(nr) ?? 0;
+    const piutangVal = Number(first.piutang_total) || 0;
+    const bayarVal = bayarInapMap.get(nr) ?? 0;
+    const totalBiaya = billVal > 0 ? billVal : piutangVal > 0 ? piutangVal : bayarVal;
+
+    const dpjpList = dpjpMap.get(nr) ?? [];
+    const namaDpjp =
+      dpjpList.length > 0
+        ? dpjpList.join(', ')
+        : String(first.reg_dokter_nm ?? '').trim() || '-';
+    const diagInfo = resolvePatientDiagnosis(nr, 'Ranap', [
+      last.diagnosa_akhir,
+      first.diagnosa_awal,
+    ]);
+
+    combinedRows.push({
+      noRawat: nr,
+      noRM: String(first.no_rkm_medis ?? '').trim(),
+      namaPasien: String(first.nm_pasien ?? '').trim() || '-',
+      alamat: formatPatientFullAddress(
+        first.alamat,
+        first.nm_kel,
+        first.nm_kec,
+        first.nm_kab
+      ),
+      layanan: 'ranap',
+      tglMasuk,
+      jamMasuk,
+      tglKeluar,
+      jamKeluar,
+      totalBiaya: Math.round(totalBiaya),
+      lamaRawat: totalLama > 0 ? totalLama : hasOpenStay ? null : 1,
+      diagnosaKode: diagInfo.diagnosaKode,
+      diagnosaNama: diagInfo.diagnosaNama,
+      diagnosa: diagInfo.diagnosa,
+      namaDpjp,
+      unitNama: String(last.nm_bangsal ?? '').trim() || 'Rawat Inap',
+      statusPulang: String(last.stts_pulang ?? '').trim(),
+    });
+  }
+
+  const seenRalan = new Set<string>();
+  for (const r of ralanRows) {
+    const nr = String(r.no_rawat ?? '').trim();
+    if (!nr || seenRalan.has(nr)) continue;
+    seenRalan.add(nr);
+
+    const tglMasuk = normalizeSqlDateText(r.tgl_registrasi);
+    const jamMasuk = normalizeSqlTimeText(r.jam_reg);
+    let tglKeluar = normalizeSqlDateText(r.nota_tgl);
+    let jamKeluar = normalizeSqlTimeText(r.nota_jam);
+    if (!tglKeluar && r.mutasi_kembali) {
+      const mkDate = normalizeSqlDateText(r.mutasi_kembali);
+      if (mkDate) {
+        tglKeluar = mkDate;
+        jamKeluar = normalizeSqlTimeText(String(r.mutasi_kembali).slice(11, 19));
+      }
+    }
+
+    const billVal = billingMap.get(nr) ?? 0;
+    const piutangVal = Number(r.piutang_total) || 0;
+    const bayarVal = bayarJalanMap.get(nr) ?? 0;
+    const totalBiaya = billVal > 0 ? billVal : piutangVal > 0 ? piutangVal : bayarVal;
+    const diagInfo = resolvePatientDiagnosis(nr, 'Ralan');
+
+    combinedRows.push({
+      noRawat: nr,
+      noRM: String(r.no_rkm_medis ?? '').trim(),
+      namaPasien: String(r.nm_pasien ?? '').trim() || '-',
+      alamat: formatPatientFullAddress(r.alamat, r.nm_kel, r.nm_kec, r.nm_kab),
+      layanan: 'rajal',
+      tglMasuk,
+      jamMasuk,
+      tglKeluar,
+      jamKeluar,
+      totalBiaya: Math.round(totalBiaya),
+      lamaRawat: null,
+      diagnosaKode: diagInfo.diagnosaKode,
+      diagnosaNama: diagInfo.diagnosaNama,
+      diagnosa: diagInfo.diagnosa,
+      namaDpjp: String(r.nm_dokter ?? '').trim() || '-',
+      unitNama: String(r.nm_poli ?? '').trim() || 'Rawat Jalan',
+    });
+  }
+
+  combinedRows.sort((a, b) => {
+    const cmpDate = b.tglMasuk.localeCompare(a.tglMasuk);
+    if (cmpDate !== 0) return cmpDate;
+    const cmpTime = b.jamMasuk.localeCompare(a.jamMasuk);
+    if (cmpTime !== 0) return cmpTime;
+    return b.noRawat.localeCompare(a.noRawat);
+  });
+
+  return {
+    startDate,
+    endDate,
+    periodLabel,
+    source: 'simrs',
+    generatedAt: new Date().toISOString(),
+    rows: combinedRows,
+  };
+}
+
+export interface SimrsRl31StayInput {
+  no_rawat: string;
+  kd_kamar: string;
+  kd_bangsal: string;
+  nm_bangsal: string | null;
+  tgl_masuk: string | null;
+  jam_masuk: string | null;
+  tgl_keluar: string | null;
+  jam_keluar: string | null;
+  lama: number | null;
+  stts_pulang: string | null;
+  first_masuk_dt: string | null;
+  is_pindahan: number;
+  has_rujuk: number;
+  has_mati: number;
+}
+
+export interface SimrsRl31BedInput {
+  kd_bangsal: string;
+  nm_bangsal: string | null;
+  total_tt: number;
+}
+
+/**
+ * Pure builder for SIRS Rev. 6 RL 3.1 service indicators (Option B: split directly by SIMRS bangsal codes).
+ */
+export function buildRl31ReportFromSimrsRows(
+  stays: ReadonlyArray<SimrsRl31StayInput>,
+  bedRows: ReadonlyArray<SimrsRl31BedInput>,
+  selection: CensusReportPeriodSelection,
+  effectiveEndOverride?: string
+): Rl31ReportPayload {
+  const meta = getCensusReportPeriodMeta(selection);
+  const todayIso = getLocalTodayIso();
+  const effectiveEnd =
+    effectiveEndOverride ??
+    (meta.endDate > todayIso && meta.startDate <= todayIso
+      ? todayIso
+      : meta.endDate);
+
+  const bedCountByCat = new Map<Rl31ServiceCategory, number>();
+  const roomsByCat = new Map<Rl31ServiceCategory, string[]>();
+  const fallbackKamarsByCat = new Map<Rl31ServiceCategory, Set<string>>();
+  const statsByCat = new Map<Rl31ServiceCategory, Rl31CategoryRawStats>();
+
+  for (const def of RL31_SERVICE_CATEGORY_DEFS) {
+    bedCountByCat.set(def.category, 0);
+    roomsByCat.set(def.category, []);
+    fallbackKamarsByCat.set(def.category, new Set<string>());
+    statsByCat.set(def.category, {
+      jumlahTT: 0,
+      hariPerawatan: 0,
+      lamaDirawat: 0,
+      keluarHidup: 0,
+      matiKurang48: 0,
+      matiLebih48: 0,
+      pasienAwal: 0,
+      pasienMasuk: 0,
+      pasienPindahan: 0,
+      pasienDipindahkan: 0,
+      pasienSisa: 0,
+      masukKeluarHariSama: 0,
+      includedRooms: [],
+    });
+  }
+
+  const PERINATOLOGI_BANGSAL_CODES = new Set([
+    'B0012',
+    'B0120',
+    'B0020',
+    'B0071',
+    'B0073',
+    'B0075',
+    'B0077',
+  ]);
+  let perinatologiBedsSeen = 0;
+
+  for (const b of bedRows) {
+    const cat = mapSimrsBangsalToRl31Category(b.kd_bangsal, b.nm_bangsal ?? '');
+    if (!cat) continue;
+    const tt = Math.max(0, Number(b.total_tt) || 0);
+    if (tt <= 0) continue;
+    const kdUpper = b.kd_bangsal.trim().toUpperCase();
+    const nmUpper = (b.nm_bangsal ?? '').trim().toUpperCase();
+    const isPerinatologi =
+      PERINATOLOGI_BANGSAL_CODES.has(kdUpper) ||
+      nmUpper === 'PERINATOLOGI' ||
+      nmUpper === 'PERINATALOGI II' ||
+      nmUpper === 'INKUBATOR';
+    if (cat === 'non_intensif' && isPerinatologi) {
+      perinatologiBedsSeen += tt;
+      continue;
+    }
+    bedCountByCat.set(cat, (bedCountByCat.get(cat) ?? 0) + tt);
+    const label = `${(b.nm_bangsal ?? b.kd_bangsal).trim()} (${tt} TT)`;
+    roomsByCat.get(cat)?.push(label);
+  }
+  if (perinatologiBedsSeen > 0) {
+    // Official RSUD Al-Mulk SK TT for Perinatologi is 1 TT (total RS = 53 TT)
+    const perinatologiTT = Math.min(1, perinatologiBedsSeen);
+    bedCountByCat.set(
+      'non_intensif',
+      (bedCountByCat.get('non_intensif') ?? 0) + perinatologiTT
+    );
+    roomsByCat.get('non_intensif')?.push(`PERINATOLOGI (${perinatologiTT} TT)`);
+  }
+
+  interface NormalizedStay {
+    cat: Rl31ServiceCategory;
+    kdKamar: string;
+    masukTgl: string;
+    jamMasuk: string;
+    keluarTgl: string;
+    jamKeluar: string;
+    firstMasukTgl: string;
+    firstMasukJam: string;
+    isPindahan: boolean;
+    outcomeSection: 'keluar' | 'dipindahkan' | 'meninggalKurang48' | 'meninggalLebih48' | null;
+    los: number;
+  }
+
+  const normalizedStays: NormalizedStay[] = [];
+  for (const row of stays) {
+    const masukTgl = isValidSqlDate(row.tgl_masuk)
+      ? String(row.tgl_masuk).slice(0, 10)
+      : '';
+    if (!masukTgl || masukTgl > effectiveEnd) continue;
+    const keluarTgl = isValidSqlDate(row.tgl_keluar)
+      ? String(row.tgl_keluar).slice(0, 10)
+      : '';
+    if (keluarTgl && keluarTgl < meta.startDate) continue;
+
+    const cat = mapSimrsBangsalToRl31Category(
+      row.kd_bangsal,
+      row.nm_bangsal ?? ''
+    );
+    if (!cat) continue;
+
+    if (row.kd_kamar) {
+      fallbackKamarsByCat.get(cat)?.add(row.kd_kamar.trim());
+    }
+
+    const firstParts = (row.first_masuk_dt ?? '').trim().split(/\s+/);
+    const firstMasukTgl = isValidSqlDate(firstParts[0])
+      ? firstParts[0]
+      : masukTgl;
+    const firstMasukJam = firstParts[1] ?? row.jam_masuk ?? '00:00:00';
+
+    let outcomeSection: NormalizedStay['outcomeSection'] = null;
+    let los = 0;
+    if (keluarTgl) {
+      const outcome = classifyInpatientOutcome({
+        sttsPulang: row.stts_pulang ?? '',
+        tglKeluar: keluarTgl,
+        jamKeluar: row.jam_keluar,
+        firstMasukTgl,
+        firstMasukJam,
+        hasRujuk: Number(row.has_rujuk) === 1,
+        hasPasienMati: Number(row.has_mati) === 1,
+      });
+      outcomeSection = outcome.section;
+      // Juknis SIRS Rev. 6 RL 3.2 no. 14: Lama Dirawat = tanggal keluar - tanggal masuk (tanpa +1 hari billing)
+      los =
+        outcomeSection !== 'dipindahkan'
+          ? calculateDaysBetween(firstMasukTgl, keluarTgl)
+          : 0;
+    }
+
+    normalizedStays.push({
+      cat,
+      kdKamar: row.kd_kamar,
+      masukTgl,
+      jamMasuk: row.jam_masuk ?? '00:00:00',
+      keluarTgl,
+      jamKeluar: row.jam_keluar ?? '00:00:00',
+      firstMasukTgl,
+      firstMasukJam,
+      isPindahan: Number(row.is_pindahan) === 1,
+      outcomeSection,
+      los,
+    });
+  }
+
+  const dates = listDatesInRange(meta.startDate, effectiveEnd);
+  const recordedDates = new Set<string>();
+  const seenFirstDateForCat = new Set<Rl31ServiceCategory>();
+
+  for (const d of dates) {
+    const dayBucket = new Map<
+      Rl31ServiceCategory,
+      {
+        awal: number;
+        masuk: number;
+        pindahan: number;
+        dipindahkan: number;
+        keluarHidup: number;
+        matiK48: number;
+        matiL48: number;
+        lamaDirawat: number;
+        sameDay: number;
+      }
+    >();
+    for (const def of RL31_SERVICE_CATEGORY_DEFS) {
+      dayBucket.set(def.category, {
+        awal: 0,
+        masuk: 0,
+        pindahan: 0,
+        dipindahkan: 0,
+        keluarHidup: 0,
+        matiK48: 0,
+        matiL48: 0,
+        lamaDirawat: 0,
+        sameDay: 0,
+      });
+    }
+
+    for (const st of normalizedStays) {
+      if (st.masukTgl > d) continue;
+      if (st.keluarTgl && st.keluarTgl < d) continue;
+      const b = dayBucket.get(st.cat)!;
+
+      if (st.masukTgl < d) {
+        b.awal += 1;
+      }
+      if (st.masukTgl === d) {
+        if (st.isPindahan) b.pindahan += 1;
+        else b.masuk += 1;
+      }
+      if (st.keluarTgl === d) {
+        if (st.outcomeSection === 'dipindahkan') {
+          b.dipindahkan += 1;
+        } else if (st.outcomeSection === 'meninggalKurang48') {
+          b.matiK48 += 1;
+          b.lamaDirawat += st.los;
+          if (st.masukTgl === d) b.sameDay += 1;
+        } else if (st.outcomeSection === 'meninggalLebih48') {
+          b.matiL48 += 1;
+          b.lamaDirawat += st.los;
+          if (st.masukTgl === d) b.sameDay += 1;
+        } else if (st.outcomeSection === 'keluar') {
+          b.keluarHidup += 1;
+          b.lamaDirawat += st.los;
+          if (st.masukTgl === d) b.sameDay += 1;
+        }
+      }
+    }
+
+    for (const def of RL31_SERVICE_CATEGORY_DEFS) {
+      const b = dayBucket.get(def.category)!;
+      const hasDayActivity =
+        b.awal > 0 ||
+        b.masuk > 0 ||
+        b.pindahan > 0 ||
+        b.dipindahkan > 0 ||
+        b.keluarHidup > 0 ||
+        b.matiK48 > 0 ||
+        b.matiL48 > 0;
+      if (!hasDayActivity) continue;
+
+      recordedDates.add(d);
+      const acc = statsByCat.get(def.category)!;
+      const dayTotalKeluar = b.keluarHidup + b.matiK48 + b.matiL48;
+      const daySisa = Math.max(
+        0,
+        b.awal + b.masuk + b.pindahan - b.dipindahkan - dayTotalKeluar
+      );
+      // Standar sensus harian (SHRI / SIRS Rev. 6 RL 3.2): HP harian = pasien sisa jam 24.00 + masuk & keluar hari sama
+      const dayHp = daySisa + b.sameDay;
+
+      if (!seenFirstDateForCat.has(def.category)) {
+        seenFirstDateForCat.add(def.category);
+        acc.pasienAwal = b.awal;
+      }
+      acc.pasienSisa = daySisa;
+      acc.pasienMasuk += b.masuk;
+      acc.pasienPindahan += b.pindahan;
+      acc.pasienDipindahkan += b.dipindahkan;
+      acc.keluarHidup += b.keluarHidup;
+      acc.matiKurang48 += b.matiK48;
+      acc.matiLebih48 += b.matiL48;
+      acc.lamaDirawat += b.lamaDirawat;
+      acc.masukKeluarHariSama += b.sameDay;
+      acc.hariPerawatan += dayHp;
+    }
+  }
+
+  const rows = RL31_SERVICE_CATEGORY_DEFS.map((def) => {
+    const acc = statsByCat.get(def.category)!;
+    const activeTT = bedCountByCat.get(def.category) ?? 0;
+    const hasCatActivity =
+      acc.hariPerawatan > 0 ||
+      acc.keluarHidup + acc.matiKurang48 + acc.matiLebih48 > 0 ||
+      acc.pasienAwal > 0 ||
+      acc.pasienMasuk > 0 ||
+      acc.pasienPindahan > 0;
+    const fallbackTT = fallbackKamarsByCat.get(def.category)?.size ?? 0;
+    acc.jumlahTT = activeTT > 0 ? activeTT : hasCatActivity ? Math.max(1, fallbackTT) : 0;
+    acc.includedRooms = roomsByCat.get(def.category) ?? [];
+    return buildRl31RowFromAccumulators(def, acc, meta.periodDays);
+  });
+
+  const average = computeRl31AverageRow(rows);
+  const totalTT = rows.reduce((sum, r) => sum + r.jumlahTT, 0);
+
+  return {
+    startDate: meta.startDate,
+    endDate: meta.endDate,
+    periodDays: meta.periodDays,
+    periodLabel: meta.label,
+    bannerLabel: meta.bannerLabel,
+    source: 'simrs',
+    offline: false,
+    fromCache: false,
+    generatedAt: new Date().toISOString(),
+    recordedDatesCount: recordedDates.size,
+    totalTT,
+    rows,
+    average,
+  };
+}
+
+export async function pullRl31IndicatorsFromSimrs(
+  conn: Connection,
+  selection: CensusReportPeriodSelection
+): Promise<Rl31ReportPayload> {
+  const meta = getCensusReportPeriodMeta(selection);
+  const todayIso = getLocalTodayIso();
+  const effectiveEnd =
+    meta.endDate > todayIso && meta.startDate <= todayIso
+      ? todayIso
+      : meta.endDate;
+
+  const [[bedRows], stays] = await Promise.all([
+    conn.query<RawBedCountRow[]>(
+      `SELECT b.kd_bangsal, b.nm_bangsal, COUNT(k.kd_kamar) AS total_tt
+       FROM bangsal b
+       JOIN kamar k ON k.kd_bangsal = b.kd_bangsal
+       WHERE b.status = '1' AND k.statusdata = '1'
+       GROUP BY b.kd_bangsal, b.nm_bangsal
+       ORDER BY b.nm_bangsal ASC`
+    ),
+    queryInpatientStaysForWindow(conn, meta.startDate, effectiveEnd),
+  ]);
+
+  return buildRl31ReportFromSimrsRows(stays, bedRows, selection, effectiveEnd);
+}
+
+export interface SimrsEpisodeDpjpInfo {
+  smfId: SmfCategoryId;
+  doctorName: string;
+}
+
+interface RawSmfDpjpRow extends RowDataPacket {
+  no_rawat: string;
+  kd_dokter: string | null;
+  nm_dokter: string | null;
+  kd_sps: string | null;
+  nm_sps: string | null;
+  is_dpjp_ranap: number;
+}
+
+/**
+ * Pure builder for Rekap Sensus per SMF (Penyakit Dalam, Bedah, Saraf, Anak, Obgyn, Umum / Belum Ada DPJP)
+ * directly from SIMRS `kamar_inap` stays and resolved `dpjp_ranap` primary specialist mapping.
+ */
+export function buildSmfReportFromSimrsRows(
+  stays: ReadonlyArray<SimrsRl31StayInput>,
+  dpjpByNoRawat: ReadonlyMap<string, SimrsEpisodeDpjpInfo>,
+  selection: CensusReportPeriodSelection,
+  effectiveEndOverride?: string
+): SmfCensusReportPayload {
+  const meta = getCensusReportPeriodMeta(selection);
+  const todayIso = getLocalTodayIso();
+  const effectiveEnd =
+    effectiveEndOverride ??
+    (meta.endDate > todayIso && meta.startDate <= todayIso
+      ? todayIso
+      : meta.endDate);
+
+  const statsBySmf = new Map<SmfCategoryId, SmfCategoryRawStats>();
+  const doctorSetBySmf = new Map<SmfCategoryId, Set<string>>();
+
+  for (const def of SMF_CATEGORY_DEFS) {
+    doctorSetBySmf.set(def.smfId, new Set<string>());
+    statsBySmf.set(def.smfId, {
+      doctors: [],
+      pasienAwal: 0,
+      pasienMasuk: 0,
+      keluarHidup: 0,
+      matiKurang48: 0,
+      matiLebih48: 0,
+      hariPerawatan: 0,
+      lamaDirawat: 0,
+      masukKeluarHariSama: 0,
+      pasienSisa: 0,
+    });
+  }
+
+  interface NormalizedSmfStay {
+    noRawat: string;
+    smfId: SmfCategoryId;
+    masukTgl: string;
+    keluarTgl: string;
+    isPindahan: boolean;
+    outcomeSection:
+      | 'keluar'
+      | 'dipindahkan'
+      | 'meninggalKurang48'
+      | 'meninggalLebih48'
+      | null;
+    los: number;
+  }
+
+  const normalizedStays: NormalizedSmfStay[] = [];
+
+  for (const row of stays) {
+    // Include only stays in validated tracked inpatient rooms (matches Sheet 1 & Sheet 2 scope)
+    const rl31Cat = mapSimrsBangsalToRl31Category(
+      row.kd_bangsal,
+      row.nm_bangsal ?? ''
+    );
+    if (!rl31Cat) continue;
+
+    const masukTgl = isValidSqlDate(row.tgl_masuk)
+      ? String(row.tgl_masuk).slice(0, 10)
+      : '';
+    if (!masukTgl || masukTgl > effectiveEnd) continue;
+    const keluarTgl = isValidSqlDate(row.tgl_keluar)
+      ? String(row.tgl_keluar).slice(0, 10)
+      : '';
+    if (keluarTgl && keluarTgl < meta.startDate) continue;
+
+    const dpjpInfo = dpjpByNoRawat.get(row.no_rawat);
+    const smfId: SmfCategoryId = dpjpInfo?.smfId ?? 'umum_lainnya';
+    if (dpjpInfo?.doctorName && dpjpInfo.doctorName !== '-') {
+      doctorSetBySmf.get(smfId)?.add(dpjpInfo.doctorName);
+    }
+
+    const firstParts = (row.first_masuk_dt ?? '').trim().split(/\s+/);
+    const firstMasukTgl = isValidSqlDate(firstParts[0])
+      ? firstParts[0]
+      : masukTgl;
+    const firstMasukJam = firstParts[1] ?? row.jam_masuk ?? '00:00:00';
+
+    let outcomeSection: NormalizedSmfStay['outcomeSection'] = null;
+    let los = 0;
+    if (keluarTgl) {
+      const outcome = classifyInpatientOutcome({
+        sttsPulang: row.stts_pulang ?? '',
+        tglKeluar: keluarTgl,
+        jamKeluar: row.jam_keluar,
+        firstMasukTgl,
+        firstMasukJam,
+        hasRujuk: Number(row.has_rujuk) === 1,
+        hasPasienMati: Number(row.has_mati) === 1,
+      });
+      outcomeSection = outcome.section;
+      // Juknis SIRS Rev. 6 RL 3.2 no. 14: Lama Dirawat = tanggal keluar - tanggal masuk (tanpa +1 hari billing)
+      los =
+        outcomeSection !== 'dipindahkan'
+          ? calculateDaysBetween(firstMasukTgl, keluarTgl)
+          : 0;
+    }
+
+    normalizedStays.push({
+      noRawat: row.no_rawat,
+      smfId,
+      masukTgl,
+      keluarTgl,
+      isPindahan: Number(row.is_pindahan) === 1,
+      outcomeSection,
+      los,
+    });
+  }
+
+  const dates = listDatesInRange(meta.startDate, effectiveEnd);
+  const recordedDates = new Set<string>();
+
+  dates.forEach((d, idx) => {
+    const dayBucket = new Map<
+      SmfCategoryId,
+      {
+        awal: number;
+        masuk: number;
+        pindahan: number;
+        dipindahkan: number;
+        keluarHidup: number;
+        matiK48: number;
+        matiL48: number;
+        lamaDirawat: number;
+        sameDay: number;
+      }
+    >();
+    for (const def of SMF_CATEGORY_DEFS) {
+      dayBucket.set(def.smfId, {
+        awal: 0,
+        masuk: 0,
+        pindahan: 0,
+        dipindahkan: 0,
+        keluarHidup: 0,
+        matiK48: 0,
+        matiL48: 0,
+        lamaDirawat: 0,
+        sameDay: 0,
+      });
+    }
+
+    for (const st of normalizedStays) {
+      if (st.masukTgl > d) continue;
+      if (st.keluarTgl && st.keluarTgl < d) continue;
+      const b = dayBucket.get(st.smfId)!;
+
+      if (st.masukTgl < d) {
+        b.awal += 1;
+      }
+      if (st.masukTgl === d) {
+        if (st.isPindahan) b.pindahan += 1;
+        else b.masuk += 1;
+      }
+      if (st.keluarTgl === d) {
+        if (st.outcomeSection === 'dipindahkan') {
+          b.dipindahkan += 1;
+        } else if (st.outcomeSection === 'meninggalKurang48') {
+          b.matiK48 += 1;
+          b.lamaDirawat += st.los;
+          if (st.masukTgl === d) b.sameDay += 1;
+        } else if (st.outcomeSection === 'meninggalLebih48') {
+          b.matiL48 += 1;
+          b.lamaDirawat += st.los;
+          if (st.masukTgl === d) b.sameDay += 1;
+        } else if (st.outcomeSection === 'keluar') {
+          b.keluarHidup += 1;
+          b.lamaDirawat += st.los;
+          if (st.masukTgl === d) b.sameDay += 1;
+        }
+      }
+    }
+
+    for (const def of SMF_CATEGORY_DEFS) {
+      const b = dayBucket.get(def.smfId)!;
+      const hasDayActivity =
+        b.awal > 0 ||
+        b.masuk > 0 ||
+        b.pindahan > 0 ||
+        b.dipindahkan > 0 ||
+        b.keluarHidup > 0 ||
+        b.matiK48 > 0 ||
+        b.matiL48 > 0;
+      const acc = statsBySmf.get(def.smfId)!;
+      const dayTotalKeluar = b.keluarHidup + b.matiK48 + b.matiL48;
+      const daySisa = Math.max(
+        0,
+        b.awal + b.masuk + b.pindahan - b.dipindahkan - dayTotalKeluar
+      );
+      // Standar sensus harian (SHRI / SIRS Rev. 6 RL 3.2): HP harian = pasien sisa jam 24.00 + masuk & keluar hari sama
+      const dayHp = daySisa + b.sameDay;
+
+      if (idx === 0) {
+        acc.pasienAwal = b.awal;
+      }
+      if (idx === dates.length - 1) {
+        acc.pasienSisa = daySisa;
+      }
+      if (!hasDayActivity) continue;
+
+      recordedDates.add(d);
+      acc.pasienMasuk += b.masuk;
+      acc.keluarHidup += b.keluarHidup;
+      acc.matiKurang48 += b.matiK48;
+      acc.matiLebih48 += b.matiL48;
+      acc.lamaDirawat += b.lamaDirawat;
+      acc.masukKeluarHariSama += b.sameDay;
+      acc.hariPerawatan += dayHp;
+    }
+  });
+
+  const rows = SMF_CATEGORY_DEFS.map((def) => {
+    const acc = statsBySmf.get(def.smfId)!;
+    acc.doctors = Array.from(doctorSetBySmf.get(def.smfId) ?? []).sort((a, b) =>
+      a.localeCompare(b)
+    );
+    return buildSmfRowFromAccumulators(def, acc);
+  });
+
+  const totals = finalizeSmfReportTotals(rows);
+
+  return {
+    startDate: meta.startDate,
+    endDate: meta.endDate,
+    periodDays: meta.periodDays,
+    periodLabel: meta.label,
+    bannerLabel: meta.bannerLabel,
+    source: 'simrs',
+    offline: false,
+    fromCache: false,
+    generatedAt: new Date().toISOString(),
+    recordedDatesCount: recordedDates.size,
+    rows,
+    totals,
+  };
+}
+
+export async function pullSmfCensusReportFromSimrs(
+  conn: Connection,
+  selection: CensusReportPeriodSelection
+): Promise<SmfCensusReportPayload> {
+  const meta = getCensusReportPeriodMeta(selection);
+  const todayIso = getLocalTodayIso();
+  const effectiveEnd =
+    meta.endDate > todayIso && meta.startDate <= todayIso
+      ? todayIso
+      : meta.endDate;
+
+  const stays = await queryInpatientStaysForWindow(
+    conn,
+    meta.startDate,
+    effectiveEnd
+  );
+
+  const uniqueNoRawats = Array.from(
+    new Set(stays.map((s) => s.no_rawat).filter(Boolean))
+  );
+  const dpjpByNoRawat = new Map<string, SimrsEpisodeDpjpInfo>();
+
+  const CHUNK_SIZE = 400;
+  for (let i = 0; i < uniqueNoRawats.length; i += CHUNK_SIZE) {
+    const chunk = uniqueNoRawats.slice(i, i + CHUNK_SIZE);
+    const placeholders = chunk.map(() => '?').join(', ');
+
+    const [dpjpRows] = await conn.query<RawSmfDpjpRow[]>(
+      `SELECT dr.no_rawat, dr.kd_dokter, d.nm_dokter, d.kd_sps, sp.nm_sps, 1 AS is_dpjp_ranap
+       FROM dpjp_ranap dr
+       JOIN dokter d ON d.kd_dokter = dr.kd_dokter
+       LEFT JOIN spesialis sp ON sp.kd_sps = d.kd_sps
+       WHERE dr.no_rawat IN (${placeholders})
+       UNION ALL
+       SELECT rp.no_rawat, rp.kd_dokter, d.nm_dokter, d.kd_sps, sp.nm_sps, 0 AS is_dpjp_ranap
+       FROM reg_periksa rp
+       LEFT JOIN dokter d ON d.kd_dokter = rp.kd_dokter
+       LEFT JOIN spesialis sp ON sp.kd_sps = d.kd_sps
+       WHERE rp.no_rawat IN (${placeholders})`,
+      [...chunk, ...chunk]
+    );
+
+    const grouped = new Map<string, RawSmfDpjpRow[]>();
+    for (const r of dpjpRows) {
+      const list = grouped.get(r.no_rawat) ?? [];
+      list.push(r);
+      grouped.set(r.no_rawat, list);
+    }
+
+    for (const [nr, candidates] of grouped.entries()) {
+      const dpjpOnly = candidates.filter((c) => Number(c.is_dpjp_ranap) === 1);
+      const regOnly = candidates.filter((c) => Number(c.is_dpjp_ranap) === 0);
+
+      // Prefer primary specialist in dpjp_ranap (core clinical SMF first, then any dpjp_ranap, then reg_periksa)
+      const pickBest = (list: RawSmfDpjpRow[]): SimrsEpisodeDpjpInfo | null => {
+        if (list.length === 0) return null;
+        for (const item of list) {
+          const smf = mapSimrsSpecialistToSmfId(
+            item.kd_sps,
+            item.nm_sps,
+            item.nm_dokter
+          );
+          if (smf !== 'umum_lainnya') {
+            return {
+              smfId: smf,
+              doctorName: (item.nm_dokter ?? '').trim(),
+            };
+          }
+        }
+        const first = list[0];
+        return {
+          smfId: mapSimrsSpecialistToSmfId(
+            first.kd_sps,
+            first.nm_sps,
+            first.nm_dokter
+          ),
+          doctorName: (first.nm_dokter ?? '').trim(),
+        };
+      };
+
+      const chosen = pickBest(dpjpOnly) ?? pickBest(regOnly);
+      if (chosen) {
+        dpjpByNoRawat.set(nr, chosen);
+      }
+    }
+  }
+
+  return buildSmfReportFromSimrsRows(
+    stays,
+    dpjpByNoRawat,
+    selection,
+    effectiveEnd
+  );
 }

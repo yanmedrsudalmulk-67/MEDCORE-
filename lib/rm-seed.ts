@@ -89,14 +89,13 @@ export function createKlpcmChecklist(
 }
 
 export const RSUD_WARDS_MASTER: WardMaster[] = [
-  { id: 'ranap-aisyah-anak', nama: 'Ranap Aisyah Anak', kelas: 'Kelas I–III · Anak', jumlahTT: 4 },
-  { id: 'ranap-aisyah-dewasa', nama: 'Ranap Aisyah Dewasa', kelas: 'Kelas I–III · Dewasa', jumlahTT: 10 },
+  { id: 'ranap-aisyah', nama: 'Ranap Aisyah', kelas: 'Kelas I–III · Anak & Dewasa', jumlahTT: 14 },
   { id: 'ranap-fatimah', nama: 'Ranap Fatimah', kelas: 'Kelas I–III', jumlahTT: 12 },
-  { id: 'ranap-usman', nama: 'Ranap Usman', kelas: 'Kelas I–II & HCU', jumlahTT: 11 },
+  { id: 'ranap-usman', nama: 'Ranap Usman', kelas: 'Kelas I–II', jumlahTT: 10 },
   { id: 'ranap-usman-isolasi', nama: 'Ranap Usman Isolasi', kelas: 'Isolasi · Non Kelas', jumlahTT: 6 },
   { id: 'ranap-khadijah-dewasa', nama: 'Ranap Khadijah', kelas: 'Kelas I–III', jumlahTT: 4 },
   { id: 'ranap-khadijah-bayi', nama: 'Ruang Perinatologi', kelas: 'Perinatologi · Non Kelas', jumlahTT: 1 },
-  { id: 'ranap-icu', nama: 'ICU', kelas: 'ICU & PICU · Non Kelas', jumlahTT: 5 },
+  { id: 'ranap-icu', nama: 'ICU', kelas: 'ICU, PICU & HCU · Non Kelas', jumlahTT: 6 },
 ];
 
 export const RSUD_DOCTORS_MASTER: DoctorMaster[] = [
