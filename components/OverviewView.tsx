@@ -48,12 +48,11 @@ import {
   aggregateKlpcmByTupoksi,
   aggregateKlpcmByUnit,
   calculateAssemblingKPIs,
+  calculateDashboardHospitalIndicators,
   calculateDashboardPeriodServiceSnapshot,
   calculateDashboardPeriodicTrend,
-  calculateHospitalIndicators,
   calculateTodayHospitalSnapshot,
   calculateWardOccupancySnapshot,
-  filterCensusByDateRange,
   filterRecordsByDateRange,
   formatIndonesianDate,
   formatPeriodKey,
@@ -408,24 +407,21 @@ export default function OverviewView({
     [records, activePeriodMeta.startDate, activePeriodMeta.endDate]
   );
 
-  const periodCensus = useMemo(
-    () =>
-      filterCensusByDateRange(
-        census,
-        activePeriodMeta.startDate,
-        activePeriodMeta.endDate
-      ),
-    [census, activePeriodMeta.startDate, activePeriodMeta.endDate]
-  );
-
   const kpis = useMemo(
     () => calculateAssemblingKPIs(periodRecords),
     [periodRecords]
   );
 
   const indicators = useMemo(
-    () => calculateHospitalIndicators(periodCensus, wards),
-    [periodCensus, wards]
+    () =>
+      calculateDashboardHospitalIndicators(
+        census,
+        censusSheets,
+        wards,
+        activePeriodSelection,
+        todayIso
+      ),
+    [census, censusSheets, wards, activePeriodSelection, todayIso]
   );
 
   const todaySnapshot = useMemo(
@@ -464,13 +460,30 @@ export default function OverviewView({
 
   const periodicTrend = useMemo(
     () =>
-      calculateDashboardPeriodicTrend(records, census, wards, {
-        type: trendType,
-        year: trendYear,
-        quarter: trendQuarter,
-        semester: trendSemester,
-      }),
-    [records, census, wards, trendType, trendYear, trendQuarter, trendSemester]
+      calculateDashboardPeriodicTrend(
+        records,
+        census,
+        wards,
+        {
+          type: trendType,
+          year: trendYear,
+          quarter: trendQuarter,
+          semester: trendSemester,
+        },
+        censusSheets,
+        todayIso
+      ),
+    [
+      records,
+      census,
+      wards,
+      trendType,
+      trendYear,
+      trendQuarter,
+      trendSemester,
+      censusSheets,
+      todayIso,
+    ]
   );
   const monthlyTrend = useMemo(
     () =>
@@ -847,7 +860,7 @@ export default function OverviewView({
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
         <div>
           <h1 className="font-heading text-[21px] sm:text-[26px] lg:text-[28px] font-bold tracking-tight text-black leading-tight text-balance">
-            Hai, {greeting} Siti Hindun!
+            Hai, {greeting} <span className="text-[#02499C]">Siti Hindun!</span>
           </h1>
           <p className="mt-0.5 text-xs sm:text-[13px] italic text-[#5C647D] leading-snug">
             Siap memantau kelengkapan berkas, indikator rawat inap, dan laporan layanan RSUD Al-Mulk hari ini.

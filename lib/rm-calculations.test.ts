@@ -15,6 +15,7 @@ import {
   calculateChecklistSummary,
   calculateCityVisitRowTotal,
   calculateCityVisitTotals,
+  calculateDashboardHospitalIndicators,
   calculateDashboardMonthlyTrend,
   calculateDashboardPeriodServiceSnapshot,
   calculateDashboardPeriodicTrend,
@@ -46,6 +47,7 @@ import {
   formatRupiahId,
   getAvailablePeriodKeys,
   getCensusReportPeriodMeta,
+  getDeceasedNoteKey,
   getKtpKkNoteKey,
   getLocalCurrentMonthYear,
   getLocalDateTimeSql,
@@ -53,6 +55,7 @@ import {
   isReturnOnTime,
   isSirsRlExcludedIcd3,
   normalizeSirsIcd3Code,
+  summarizeDeceasedRows,
   summarizeKtpKkRows,
   summarizeRmeServiceOption1,
 } from './rm-calculations';
@@ -723,6 +726,45 @@ test('Juknis RL 3.2: deceased LD, intra-group transfer filtering, and actual mid
   assert.equal(umum.kelas2, 2);
   assert.equal(umum.kelas3, 1);
   assert.equal(umum.nonKelas, 0);
+});
+
+test('Juknis RL 3.2 no. 13 preserves transfer totals on JUMLAH row when transfers cross month boundary', async () => {
+  const { RSUD_WARDS_MASTER } = await import('./rm-seed');
+  const boundaryEntries: Parameters<typeof aggregateCensusReport>[0] = [
+    {
+      id: 'b-icu-0731',
+      tanggal: '2026-07-31',
+      ruangId: 'ranap-icu',
+      pasienAwal: 1,
+      pasienMasuk: 0,
+      pasienPindahan: 0,
+      pasienDipindahkan: 1,
+      keluarHidup: 0,
+      meninggalKurang48: 0,
+      meninggalLebih48: 0,
+      lamaDirawat: 0,
+      petugasInput: 'Tester',
+    },
+  ];
+
+  const report = aggregateCensusReport(boundaryEntries, [], RSUD_WARDS_MASTER, {
+    type: 'bulanan',
+    year: 2026,
+    month: 7,
+    quarter: 3,
+    semester: 2,
+  });
+
+  assert.equal(report.totals.pasienPindahan, 0);
+  assert.equal(report.totals.pasienDipindahkan, 1);
+  const balancedSisa =
+    report.totals.pasienAwal +
+    report.totals.pasienMasuk +
+    report.totals.pasienPindahan -
+    (report.totals.pasienKeluarHidup +
+      report.totals.pasienMati +
+      report.totals.pasienDipindahkan);
+  assert.equal(balancedSisa, report.totals.pasienSisa);
 });
 
 test('Sensus Harian uses Gaya B 4 SIRS groups while Rekap Sensus 21 Kolom aggregates into UMUM, ICU, PERINATOLOGI, ISOLASI', async () => {
@@ -1882,6 +1924,146 @@ test('aggregateRl31FromLocalCensus groups Non Intensif + ICU, computes 1000‰ N
   assert.equal(rl31.average.alos, 3.5); // (3 + 4) / 2
   assert.equal(rl31.average.ndr, 300); // (100 + 500) / 2
   assert.equal(rl31.average.gdr, 350); // (200 + 500) / 2
+});
+
+test('calculateDashboardHospitalIndicators uses full TT, same-day HP, and Option B MTD days for ongoing months', () => {
+  const wards = [
+    { id: 'ranap-aisyah', nama: 'Ranap Aisyah', kelas: 'I-III', jumlahTT: 40 },
+    { id: 'ranap-khadijah-bayi', nama: 'Ruang Perinatologi', kelas: 'Non Kelas', jumlahTT: 10 },
+  ];
+  // Only ranap-aisyah has activity on Dec 1 & Dec 2; Perinatologi is empty (0 patients)
+  const sheets: Parameters<typeof calculateDashboardHospitalIndicators>[1] = [
+    {
+      id: 's1',
+      tanggal: '2026-12-01',
+      ruangId: 'ranap-aisyah',
+      pasienSebelumnyaL: 24,
+      pasienSebelumnyaP: 0,
+      tempatTidurTersedia: 40,
+      masuk: [
+        {
+          id: 'm1',
+          noRM: '111',
+          namaPasien: 'SAME DAY',
+          kelas: '1',
+          jenisKelamin: 'L',
+          umur: 30,
+        },
+      ],
+      keluar: [
+        {
+          id: 'k1',
+          noRM: '111',
+          namaPasien: 'SAME DAY',
+          kelas: '1',
+          jenisKelamin: 'L',
+          umur: 30,
+          pembayaran: 'BPJS',
+          los: 0,
+          diagnosaKeluar: 'OBS',
+          caraPulang: 'SEMBUH',
+        },
+      ],
+      pindahan: [],
+      dipindahkan: [],
+      meninggalKurang48: [],
+      meninggalLebih48: [],
+    },
+    {
+      id: 's2',
+      tanggal: '2026-12-02',
+      ruangId: 'ranap-aisyah',
+      pasienSebelumnyaL: 24,
+      pasienSebelumnyaP: 0,
+      tempatTidurTersedia: 40,
+      masuk: [],
+      keluar: [],
+      pindahan: [],
+      dipindahkan: [],
+      meninggalKurang48: [],
+      meninggalLebih48: [],
+    },
+  ];
+  // Day 1 HP = 24 sisa + 1 same-day = 25; Day 2 HP = 24 -> Total HP = 49
+  // Full TT = 50 (includes empty Perinatologi 10 TT!)
+
+  // Option B ongoing month (today = 2026-12-02): effectiveDays = 2 recorded days
+  const ongoing = calculateDashboardHospitalIndicators(
+    [],
+    sheets,
+    wards,
+    { type: 'bulanan', year: 2026, month: 12, quarter: 4, semester: 2 },
+    '2026-12-02'
+  );
+  assert.equal(ongoing.totalTT, 50);
+  assert.equal(ongoing.periodDays, 2);
+  assert.equal(ongoing.totalHP, 49);
+  assert.equal(ongoing.bor, 49); // 49 / (50 * 2) * 100 = 49.0%
+
+  // Completed month (today = 2027-01-05): effectiveDays = 31 full calendar days
+  const completed = calculateDashboardHospitalIndicators(
+    [],
+    sheets,
+    wards,
+    { type: 'bulanan', year: 2026, month: 12, quarter: 4, semester: 2 },
+    '2027-01-05'
+  );
+  assert.equal(completed.periodDays, 31);
+  assert.equal(completed.totalHP, 49);
+  assert.equal(completed.bor, 3.2); // 49 / (50 * 31) * 100 = 3.16 -> 3.2%
+});
+
+test('summarizeDeceasedRows and getDeceasedNoteKey aggregate Ranap + IGD/Rajal deaths accurately', () => {
+  assert.equal(
+    getDeceasedNoteKey('ranap', '2026/12/23/000220'),
+    'ranap::2026/12/23/000220'
+  );
+  assert.equal(
+    getDeceasedNoteKey('rajal', '2026/12/28/000116'),
+    'rajal::2026/12/28/000116'
+  );
+
+  const summary = summarizeDeceasedRows([
+    {
+      noRawat: '2026/12/23/000220',
+      noRM: '020962',
+      namaPasien: 'IYUS WIJAYA',
+      alamat: 'SUKABUMI',
+      layanan: 'ranap',
+      tglMasuk: '2026-12-23',
+      jamMasuk: '20:25:46',
+      tglKeluar: '2026-12-24',
+      jamKeluar: '23:55:27',
+      jamMeninggalSimrs: '',
+      totalBiaya: 3500000,
+      lamaRawat: 1,
+      diagnosa: 'I21.9 - Acute myocardial infarction',
+      namaDpjp: 'dr. Hijrah',
+    },
+    {
+      noRawat: '2026/12/28/000116',
+      noRM: '173822',
+      namaPasien: 'NASYA AZIZA',
+      alamat: 'SUKABUMI',
+      layanan: 'rajal',
+      isIgd: true,
+      tglMasuk: '2026-12-28',
+      jamMasuk: '15:23:45',
+      tglKeluar: '2026-12-28',
+      jamKeluar: '16:37:00',
+      jamMeninggalSimrs: '16:37',
+      totalBiaya: 450000,
+      lamaRawat: null,
+      diagnosa: 'R96.0 - Instantaneous death',
+      namaDpjp: 'dr. Jaga IGD',
+    },
+  ]);
+
+  assert.equal(summary.totalPatients, 2);
+  assert.equal(summary.ranapCount, 1);
+  assert.equal(summary.rajalCount, 1);
+  assert.equal(summary.totalBiaya, 3950000);
+  assert.equal(summary.totalLamaRawat, 1);
 });
 
 

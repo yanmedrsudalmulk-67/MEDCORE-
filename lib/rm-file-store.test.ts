@@ -6,6 +6,7 @@ import { promises as fs } from 'node:fs';
 import {
   consolidateAisyahCensusData,
   normalizeStoreState,
+  patchStoreManualNotes,
   readStoreFromFile,
   reconcileSimrsJuknisLos,
   resolveAppRoot,
@@ -343,6 +344,40 @@ test('readStoreFromFile and writeStoreToFile persist cleanly and serialize concu
       afterRead.state.expeditionRows.some((r) => r.id === 'exp-test-persist'),
       true
     );
+
+    // Verify lightweight manual notes patch updates & deletes keys without losing other data
+    await Promise.all([
+      patchStoreManualNotes(
+        { deceasedJamMeninggal: { 'ranap::2026/12/23/000220': '16:35' } },
+        targetFile
+      ),
+      patchStoreManualNotes(
+        { deceasedKeterangan: { 'ranap::2026/12/23/000220': 'Keluarga sudah konfirmasi' } },
+        targetFile
+      ),
+    ]);
+    const patchedRead = await readStoreFromFile(targetFile);
+    assert.deepEqual(patchedRead.state.deceasedJamMeninggal, {
+      'ranap::2026/12/23/000220': '16:35',
+    });
+    assert.deepEqual(patchedRead.state.deceasedKeterangan, {
+      'ranap::2026/12/23/000220': 'Keluarga sudah konfirmasi',
+    });
+    assert.equal(
+      patchedRead.state.expeditionRows.some((r) => r.id === 'exp-test-persist'),
+      true
+    );
+
+    // Clearing a key deletes it cleanly
+    await patchStoreManualNotes(
+      { deceasedJamMeninggal: { 'ranap::2026/12/23/000220': null } },
+      targetFile
+    );
+    const clearedRead = await readStoreFromFile(targetFile);
+    assert.equal(clearedRead.state.deceasedJamMeninggal, undefined);
+    assert.deepEqual(clearedRead.state.deceasedKeterangan, {
+      'ranap::2026/12/23/000220': 'Keluarga sudah konfirmasi',
+    });
   } finally {
     await fs.rm(tempDir, { recursive: true, force: true });
   }

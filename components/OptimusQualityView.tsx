@@ -1,11 +1,12 @@
 'use client';
 
-import React, { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
   CheckCheck,
   Loader2,
+  RotateCcw,
   Send,
   Trash2,
   X,
@@ -41,6 +42,7 @@ import {
   createEmptyReviewPulangRow,
   createEmptyReviewRmRow,
   createStarterOptimusBundle,
+  generateOptimusQuantNarrative,
   mapSimrsUnitToOptimusRoom,
   mergeKlpcmIntoOptimusBundle,
   resolveOptimus24RoomName,
@@ -147,6 +149,48 @@ function OptimusRoomSelect({
         ))}
       </select>
     </div>
+  );
+}
+
+function AutoResizeTextarea({
+  id,
+  value,
+  onChange,
+  className,
+}: {
+  id: string;
+  value: string;
+  onChange: (nextValue: string) => void;
+  className?: string;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const syncHeight = () => {
+      el.style.height = 'auto';
+      el.style.height = `${el.scrollHeight}px`;
+    };
+    syncHeight();
+
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      syncHeight();
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [value]);
+
+  return (
+    <textarea
+      ref={ref}
+      id={id}
+      rows={1}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      className={`${className ?? ''} overflow-hidden resize-none`}
+    />
   );
 }
 
@@ -628,6 +672,14 @@ export default function OptimusQualityView({
     () => computeOptimusQuantitativeRecap(bundle),
     [bundle]
   );
+
+  const autoNarrative = useMemo(
+    () => generateOptimusQuantNarrative(quantRecap, periodLabel),
+    [quantRecap, periodLabel]
+  );
+
+  const formatQuantPctId = (val: number, hasData: boolean) =>
+    hasData ? `${val.toFixed(2).replace('.', ',')}%` : '';
 
   function updateBundle(
     updater: (prev: OptimusRekamMedisBundle) => OptimusRekamMedisBundle,
@@ -1184,19 +1236,25 @@ export default function OptimusQualityView({
 
         {/* TAB 3: REKAPITULASI KUANTITATIF */}
         {activeTab === 'rekap_kuantitatif' && (
-          <div className="p-5 space-y-5 overflow-x-auto">
-            <div className="text-center bg-[#F4F7FE] border border-[#D4E0F7] rounded-xl py-3 px-4">
-              <p className="text-xs md:text-sm font-black text-[#000000] uppercase">
-                REKAPITULASI ANALISIS KUANTITATIF REKAM MEDIS RAWAT INAP
+          <div className="p-4 sm:p-6 space-y-5 overflow-x-auto bg-white">
+            {/* 4-line official spreadsheet header */}
+            <div className="text-center py-1 space-y-0.5 text-black">
+              <p className="text-sm sm:text-base font-black uppercase tracking-wide">
+                REKAPITULASI ANALISIS KUANTITATIF
               </p>
-              <p className="text-xs font-bold text-[#4C5570] uppercase">
-                RSUD AL MULK KOTA SUKABUMI • BULAN {monthName.toUpperCase()}{' '}
-                {selectedYear}
+              <p className="text-xs sm:text-sm font-extrabold uppercase">
+                REKAM MEDIS RAWAT INAP
+              </p>
+              <p className="text-xs sm:text-sm font-extrabold uppercase">
+                RSUD AL MULK KOTA SUKABUMI
+              </p>
+              <p className="text-xs font-bold uppercase text-[#334155]">
+                BULAN {monthName.toUpperCase()} {selectedYear}
               </p>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Top Left Table */}
+              {/* Top Left Table (preserved real summary data) */}
               <table className="w-full border-collapse border border-[#B8C9EC] bg-white text-xs">
                 <thead>
                   <tr className="bg-[#02499C] text-white border-b border-[#01397A]">
@@ -1218,16 +1276,16 @@ export default function OptimusQualityView({
                   {quantRecap.summaryRows.map((sr) => (
                     <tr key={sr.no} className="border-b border-slate-300">
                       <td className="py-1.5 px-2 text-center border-r border-slate-300 font-bold">
-                        {sr.no}
+                        {sr.no}.
                       </td>
                       <td className="py-1.5 px-3 border-r border-slate-300 font-bold">
                         {sr.label}
                       </td>
                       <td className="py-1.5 px-2 text-center border-r border-slate-300 font-bold text-[#02499C] tabular-nums">
-                        {sr.pctOk.toFixed(2)}%
+                        {sr.pctOk.toFixed(2).replace('.', ',')}%
                       </td>
                       <td className="py-1.5 px-2 text-center font-bold text-rose-700 tabular-nums">
-                        {sr.pctNo.toFixed(2)}%
+                        {sr.pctNo.toFixed(2).replace('.', ',')}%
                       </td>
                     </tr>
                   ))}
@@ -1239,16 +1297,16 @@ export default function OptimusQualityView({
                       AVERAGE
                     </td>
                     <td className="py-1.5 px-2 text-center border-r border-slate-300 text-[#02499C] tabular-nums">
-                      {quantRecap.overallAvg.toFixed(2)}%
+                      {quantRecap.overallAvg.toFixed(2).replace('.', ',')}%
                     </td>
                     <td className="py-1.5 px-2 text-center text-rose-800 tabular-nums">
-                      {(100 - quantRecap.overallAvg).toFixed(2)}%
+                      {(100 - quantRecap.overallAvg).toFixed(2).replace('.', ',')}%
                     </td>
                   </tr>
                 </tbody>
               </table>
 
-              {/* Top Right Table */}
+              {/* Top Right Table (preserved editable penyediaan RM waktu) */}
               <table className="w-full border-collapse border border-[#B8C9EC] bg-white text-xs">
                 <thead>
                   <tr className="bg-[#02499C] text-white border-b border-[#01397A]">
@@ -1264,7 +1322,7 @@ export default function OptimusQualityView({
                 <tbody>
                   <tr className="border-b border-slate-300">
                     <td className="py-2 px-2 text-center border-r border-slate-300 font-bold">
-                      1
+                      1.
                     </td>
                     <td className="py-2 px-3 border-r border-slate-300 font-bold">
                       PENYEDIAAN REKAM MEDIS RAWAT JALAN
@@ -1285,7 +1343,7 @@ export default function OptimusQualityView({
                   </tr>
                   <tr>
                     <td className="py-2 px-2 text-center border-r border-slate-300 font-bold">
-                      2
+                      2.
                     </td>
                     <td className="py-2 px-3 border-r border-slate-300 font-bold">
                       PENYEDIAAN REKAM MEDIS RAWAT INAP
@@ -1308,128 +1366,418 @@ export default function OptimusQualityView({
               </table>
             </div>
 
-            {/* Bottom 53-Row Breakdown Table */}
-            <table className="w-full border-collapse border border-[#B8C9EC] bg-white text-xs">
+            {/* Excel-styled Quantitative Criteria Breakdown Table */}
+            <table className="w-full min-w-[760px] border-collapse border border-black bg-white text-xs text-black">
               <thead>
-                <tr className="bg-[#02499C] text-white border-b border-[#01397A]">
-                  <th className="py-2.5 px-2 border-r border-[#7093BD] text-center w-12">
+                <tr className="bg-white font-black">
+                  <th
+                    rowSpan={3}
+                    className="border border-black py-2 px-2 text-center w-12 align-middle"
+                  >
                     NO
                   </th>
-                  <th className="py-2.5 px-3 border-r border-[#7093BD] text-left">
+                  <th
+                    rowSpan={3}
+                    className="border border-black py-2 px-3 text-center align-middle"
+                  >
                     KRITERIA ANALISA
                   </th>
-                  <th className="py-2.5 px-2 border-r border-[#7093BD] text-center w-20">
+                  <th
+                    colSpan={5}
+                    className="border border-black py-1.5 px-2 text-center uppercase"
+                  >
+                    KELENGKAPAN
+                  </th>
+                </tr>
+                <tr className="bg-white font-black">
+                  <th
+                    rowSpan={2}
+                    className="border border-black py-1.5 px-2 text-center w-20 align-middle"
+                  >
                     ADA
                   </th>
-                  <th className="py-2.5 px-2 border-r border-[#7093BD] text-center w-24">
+                  <th
+                    rowSpan={2}
+                    className="border border-black py-1.5 px-2 text-center w-24 align-middle"
+                  >
                     TIDAK ADA
                   </th>
-                  <th className="py-2.5 px-2 border-r border-[#7093BD] text-center w-20">
+                  <th
+                    rowSpan={2}
+                    className="border border-black py-1.5 px-2 text-center w-24 align-middle"
+                  >
                     JUMLAH
                   </th>
-                  <th className="py-2.5 px-2 border-r border-[#7093BD] text-center w-24">
-                    LENGKAP (%)
+                  <th
+                    colSpan={2}
+                    className="border border-black py-1 px-2 text-center uppercase"
+                  >
+                    PERSENTASE %
                   </th>
-                  <th className="py-2.5 px-2 text-center w-28">
-                    TIDAK LENGKAP (%)
+                </tr>
+                <tr className="bg-white font-bold">
+                  <th className="border border-black py-1 px-2 text-center w-24">
+                    Lengkap
+                  </th>
+                  <th className="border border-black py-1 px-2 text-center w-28">
+                    Tidak lengkap
                   </th>
                 </tr>
               </thead>
               <tbody>
-                <tr className="border-b border-slate-300 font-bold bg-[#F7FAFF]">
-                  <td className="py-1.5 px-2 text-center border-r border-slate-300">
-                    1
+                {/* A. Kelengkapan Pengisian RME 1x24 jam (Green #92D050) */}
+                <tr className="bg-[#92D050] font-bold text-black">
+                  <td className="border border-black py-1.5 px-2 text-center font-black">
+                    A.
                   </td>
-                  <td className="py-1.5 px-3 border-r border-slate-300">
+                  <td className="border border-black py-1.5 px-3 font-black">
                     Kelengkapan Pengisian RME 1x24 jam
                   </td>
-                  <td className="py-1.5 px-2 text-center border-r border-slate-300 tabular-nums">
+                  <td className="border border-black py-1.5 px-2 text-center tabular-nums">
                     {quantRecap.rm1x24.ada}
                   </td>
-                  <td className="py-1.5 px-2 text-center border-r border-slate-300 tabular-nums">
+                  <td className="border border-black py-1.5 px-2 text-center tabular-nums">
                     {quantRecap.rm1x24.tidakAda}
                   </td>
-                  <td className="py-1.5 px-2 text-center border-r border-slate-300 tabular-nums">
+                  <td className="border border-black py-1.5 px-2 text-center tabular-nums">
                     {quantRecap.rm1x24.jumlah}
                   </td>
-                  <td className="py-1.5 px-2 text-center border-r border-slate-300 text-[#02499C] tabular-nums">
-                    {quantRecap.rm1x24.pctOk.toFixed(1)}%
+                  <td className="border border-black py-1.5 px-2 text-center tabular-nums">
+                    {formatQuantPctId(
+                      quantRecap.rm1x24.pctOk,
+                      quantRecap.rm1x24.jumlah > 0
+                    )}
                   </td>
-                  <td className="py-1.5 px-2 text-center text-rose-700 tabular-nums">
-                    {quantRecap.rm1x24.pctNo.toFixed(1)}%
+                  <td className="border border-black py-1.5 px-2 text-center tabular-nums">
+                    {formatQuantPctId(
+                      quantRecap.rm1x24.pctNo,
+                      quantRecap.rm1x24.jumlah > 0
+                    )}
+                  </td>
+                </tr>
+                <tr className="bg-white font-black">
+                  <td
+                    colSpan={5}
+                    className="border border-black py-1.5 px-3 italic"
+                  >
+                    AVERAGE (Kelengkapan Pengisian RME 1x24 jam)
+                  </td>
+                  <td className="border border-black py-1.5 px-2 text-center tabular-nums">
+                    {formatQuantPctId(
+                      quantRecap.rm1x24.pctOk,
+                      quantRecap.rm1x24.jumlah > 0
+                    )}
+                  </td>
+                  <td className="border border-black py-1.5 px-2 text-center tabular-nums">
+                    {formatQuantPctId(
+                      quantRecap.rm1x24.pctNo,
+                      quantRecap.rm1x24.jumlah > 0
+                    )}
                   </td>
                 </tr>
 
-                {quantRecap.sections.map((sec) => (
-                  <Fragment key={sec.title}>
-                    <tr className="bg-[#E8EEF9] border-b border-slate-300 font-black text-[#000000]">
-                      <td colSpan={7} className="py-1.5 px-3">
-                        {sec.title}
-                      </td>
-                    </tr>
-                    {sec.items.map((item) => (
-                      <tr
-                        key={`${sec.title}-${item.no}`}
-                        className="border-b border-slate-200 hover:bg-[#F3F7FF]"
-                      >
-                        <td className="py-1 px-2 text-center border-r border-slate-300 font-semibold">
-                          {item.no}
+                {/* Spacer */}
+                <tr aria-hidden="true">
+                  <td colSpan={7} className="h-2.5 border-x border-black bg-white" />
+                </tr>
+
+                {/* B. Identitas Pasien (Gold #FFC000) */}
+                <tr className="bg-[#FFC000] font-black text-black">
+                  <td className="border border-black py-1.5 px-2 text-center">B.</td>
+                  <td className="border border-black py-1.5 px-3">
+                    Identitas Pasien
+                  </td>
+                  <td className="border border-black py-1.5 px-2" />
+                  <td className="border border-black py-1.5 px-2" />
+                  <td className="border border-black py-1.5 px-2" />
+                  <td className="border border-black py-1.5 px-2" />
+                  <td className="border border-black py-1.5 px-2" />
+                </tr>
+                {quantRecap.identitasItems.map((item, itemIdx) => (
+                  <tr key={`id-${item.no}`} className="bg-white">
+                    <td className="border border-black py-1 px-2 text-center font-semibold">
+                      {itemIdx + 1}.
+                    </td>
+                    <td className="border border-black py-1 px-3">
+                      {item.label}
+                    </td>
+                    <td className="border border-black py-1 px-2 text-center font-bold tabular-nums">
+                      {item.stat.ada}
+                    </td>
+                    <td className="border border-black py-1 px-2 text-center font-bold tabular-nums">
+                      {item.stat.tidakAda}
+                    </td>
+                    <td className="border border-black py-1 px-2 text-center font-bold tabular-nums">
+                      {item.stat.jumlah}
+                    </td>
+                    <td className="border border-black py-1 px-2 text-center tabular-nums">
+                      {formatQuantPctId(item.stat.pctOk, item.stat.jumlah > 0)}
+                    </td>
+                    <td className="border border-black py-1 px-2 text-center tabular-nums">
+                      {formatQuantPctId(item.stat.pctNo, item.stat.jumlah > 0)}
+                    </td>
+                  </tr>
+                ))}
+                <tr className="bg-white font-black">
+                  <td
+                    colSpan={5}
+                    className="border border-black py-1.5 px-3 italic"
+                  >
+                    AVERAGE (Identitas Pasien)
+                  </td>
+                  <td className="border border-black py-1.5 px-2 text-center tabular-nums">
+                    {formatQuantPctId(
+                      quantRecap.avgIdentitas,
+                      quantRecap.hasIdentitasData
+                    )}
+                  </td>
+                  <td className="border border-black py-1.5 px-2 text-center tabular-nums">
+                    {formatQuantPctId(
+                      100 - quantRecap.avgIdentitas,
+                      quantRecap.hasIdentitasData
+                    )}
+                  </td>
+                </tr>
+
+                {/* Grouped Sections C, D, Total Average, E, F, G */}
+                {quantRecap.sections.map((sec, secIdx) => {
+                  const styleConfigs = [
+                    {
+                      badgeNo: 'C.',
+                      label: 'Anamnesis Dan Resume',
+                      headerCls: 'bg-[#B4C6E7] text-black',
+                      stripeCls: 'bg-[#D9E1F2]',
+                      avgLabel: 'AVERAGE (Anamnesis Dan Resume)',
+                    },
+                    {
+                      badgeNo: 'D.',
+                      label: 'Rencana Asuhan, Pelaksanaan Asuhan, Tindak Lanjut',
+                      headerCls: 'bg-[#E6B8B7] text-black',
+                      stripeCls: 'bg-[#F2DCDB]',
+                      avgLabel: 'AVERAGE',
+                    },
+                    {
+                      badgeNo: 'E.',
+                      label: 'Informed Consent',
+                      headerCls: 'bg-[#B1A0C7] text-black italic',
+                      stripeCls: 'bg-[#E4DFEC]',
+                      avgLabel: 'AVERAGE (Informed Consent)',
+                    },
+                    {
+                      badgeNo: 'F.',
+                      label: 'General Consent',
+                      headerCls: 'bg-[#F79646] text-black italic',
+                      stripeCls: 'bg-[#FCD5B4]',
+                      avgLabel: 'AVERAGE (General Consent)',
+                    },
+                    {
+                      badgeNo: 'G.',
+                      label: 'Pengkajian Keperawatan',
+                      headerCls: 'bg-[#DC2626] text-white',
+                      stripeCls: 'bg-white',
+                      avgLabel: 'AVERAGE (Pengkajian Keperawatan)',
+                    },
+                  ];
+                  const cfg = styleConfigs[secIdx] ?? styleConfigs[0];
+                  const hasSecData = sec.items.some((i) => i.stat.jumlah > 0);
+
+                  return (
+                    <Fragment key={sec.title}>
+                      <tr aria-hidden="true">
+                        <td
+                          colSpan={7}
+                          className="h-2.5 border-x border-black bg-white"
+                        />
+                      </tr>
+
+                      <tr className={`${cfg.headerCls} font-black`}>
+                        <td className="border border-black py-1.5 px-2 text-center not-italic">
+                          {cfg.badgeNo}
                         </td>
-                        <td className="py-1 px-3 border-r border-slate-300">
-                          {item.label}
+                        <td className="border border-black py-1.5 px-3">
+                          {cfg.label}
                         </td>
-                        <td className="py-1 px-2 text-center border-r border-slate-300 tabular-nums">
-                          {item.stat.ada}
+                        <td className="border border-black py-1.5 px-2" />
+                        <td className="border border-black py-1.5 px-2" />
+                        <td className="border border-black py-1.5 px-2" />
+                        <td className="border border-black py-1.5 px-2" />
+                        <td className="border border-black py-1.5 px-2" />
+                      </tr>
+
+                      {sec.items.map((item, itemIdx) => {
+                        const rowBg =
+                          itemIdx % 2 === 1 ? cfg.stripeCls : 'bg-white';
+                        return (
+                          <tr key={`${sec.title}-${item.no}`} className={rowBg}>
+                            <td className="border border-black py-1 px-2 text-center font-bold">
+                              {itemIdx + 1}.
+                            </td>
+                            <td className="border border-black py-1 px-3">
+                              {item.label}
+                            </td>
+                            <td className="border border-black py-1 px-2 text-center font-bold tabular-nums">
+                              {item.stat.ada}
+                            </td>
+                            <td className="border border-black py-1 px-2 text-center font-bold tabular-nums">
+                              {item.stat.tidakAda}
+                            </td>
+                            <td className="border border-black py-1 px-2 text-center font-bold tabular-nums">
+                              {item.stat.jumlah}
+                            </td>
+                            <td className="border border-black py-1 px-2 text-center tabular-nums">
+                              {formatQuantPctId(
+                                item.stat.pctOk,
+                                item.stat.jumlah > 0
+                              )}
+                            </td>
+                            <td className="border border-black py-1 px-2 text-center tabular-nums">
+                              {formatQuantPctId(
+                                item.stat.pctNo,
+                                item.stat.jumlah > 0
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+
+                      <tr className="bg-white font-black">
+                        <td
+                          colSpan={5}
+                          className="border border-black py-1.5 px-3 italic"
+                        >
+                          {cfg.avgLabel}
                         </td>
-                        <td className="py-1 px-2 text-center border-r border-slate-300 tabular-nums">
-                          {item.stat.tidakAda}
+                        <td className="border border-black py-1.5 px-2 text-center tabular-nums">
+                          {formatQuantPctId(sec.avg, hasSecData)}
                         </td>
-                        <td className="py-1 px-2 text-center border-r border-slate-300 tabular-nums">
-                          {item.stat.jumlah}
-                        </td>
-                        <td className="py-1 px-2 text-center border-r border-slate-300 text-[#02499C] font-bold tabular-nums">
-                          {item.stat.pctOk.toFixed(1)}%
-                        </td>
-                        <td className="py-1 px-2 text-center text-rose-700 font-bold tabular-nums">
-                          {item.stat.pctNo.toFixed(1)}%
+                        <td className="border border-black py-1.5 px-2 text-center tabular-nums">
+                          {formatQuantPctId(100 - sec.avg, hasSecData)}
                         </td>
                       </tr>
-                    ))}
-                    <tr className="bg-[#EEF3FD] border-b border-[#B8C9EC] font-black">
-                      <td
-                        colSpan={5}
-                        className="py-1.5 px-3 text-right border-r border-slate-300 text-[#000000]"
-                      >
-                        AVERAGE ({sec.title})
-                      </td>
-                      <td className="py-1.5 px-2 text-center border-r border-slate-300 text-[#02499C] tabular-nums">
-                        {sec.avg.toFixed(2)}%
-                      </td>
-                      <td className="py-1.5 px-2 text-center text-rose-800 tabular-nums">
-                        {(100 - sec.avg).toFixed(2)}%
-                      </td>
-                    </tr>
-                  </Fragment>
-                ))}
+
+                      {/* Total Average row directly after section 4 (Rencana Asuhan) matching reference Image 2 */}
+                      {secIdx === 1 && (
+                        <tr className="bg-[#F8FAFC] font-black text-black border-y-2 border-black">
+                          <td
+                            colSpan={5}
+                            className="border border-black py-2 px-3 italic uppercase"
+                          >
+                            Total Average (KELENGKAPAN PENGISIAN REKAM MEDIS)
+                          </td>
+                          <td className="border border-black py-2 px-2 text-center tabular-nums">
+                            {formatQuantPctId(
+                              quantRecap.totalCoreAvg,
+                              quantRecap.hasTotalCoreAvg
+                            )}
+                          </td>
+                          <td className="border border-black py-2 px-2 text-center tabular-nums">
+                            {formatQuantPctId(
+                              quantRecap.totalCoreNoAvg,
+                              quantRecap.hasTotalCoreAvg
+                            )}
+                          </td>
+                        </tr>
+                      )}
+                    </Fragment>
+                  );
+                })}
               </tbody>
             </table>
 
-            <div className="space-y-1.5">
-              <label className="text-xs font-extrabold text-[#000000] uppercase">
-                Hasil Analisis
-              </label>
-              <textarea
-                rows={3}
-                value={bundle.hasil_analisis || ''}
-                onChange={(e) =>
-                  updateBundle((prev) => ({
-                    ...prev,
-                    hasil_analisis: e.target.value,
-                  }))
-                }
-                placeholder="Ringkasan hasil analisis kuantitatif rekam medis rawat inap..."
-                className="w-full rounded-xl border border-slate-300 bg-white p-3 text-xs text-slate-800 outline-none focus:border-[#02499C]"
-              />
+            {/* Hasil Analisis, Rekomendasi & Tindak Lanjut Otomatis (sesuai regulasi RM) */}
+            <div className="w-full min-w-[760px] border border-black bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-black bg-[#F8FAFC] px-3 py-2">
+                <div>
+                  <p className="text-xs font-black uppercase text-black">
+                    Hasil Analisis, Rekomendasi &amp; Tindak Lanjut
+                  </p>
+                  <p className="text-[10px] text-[#475569]">
+                    Narasi otomatis berbasis regulasi: Permenkes RI No. 24 Tahun
+                    2022 · Kepmenkes No. 129/Menkes/SK/II/2008 (SPM RS) ·
+                    STARKES MRMIK
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateBundle(
+                      (prev) => ({
+                        ...prev,
+                        hasil_analisis: '',
+                        rekomendasi: undefined,
+                        tindak_lanjut: undefined,
+                      }),
+                      true
+                    )
+                  }
+                  className="no-print inline-flex items-center gap-1 rounded-full border border-[#B8C9EC] bg-white px-3 py-1 text-[11px] font-bold text-[#02499C] hover:bg-[#EEF4FF] cursor-pointer"
+                >
+                  <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                  <span>Reset Narasi Otomatis</span>
+                </button>
+              </div>
+
+              <div className="divide-y divide-black">
+                <div className="p-3 space-y-1.5">
+                  <label
+                    htmlFor="optimus-hasil-analisis"
+                    className="block text-xs font-bold text-black"
+                  >
+                    Hasil Analisis
+                  </label>
+                  <AutoResizeTextarea
+                    id="optimus-hasil-analisis"
+                    value={bundle.hasil_analisis || autoNarrative.hasilAnalisis}
+                    onChange={(nextVal) =>
+                      updateBundle((prev) => ({
+                        ...prev,
+                        hasil_analisis: nextVal,
+                      }))
+                    }
+                    className="w-full rounded border border-slate-300 bg-white p-2.5 text-xs leading-relaxed text-black outline-none focus:border-[#02499C]"
+                  />
+                </div>
+
+                <div className="p-3 space-y-1.5">
+                  <label
+                    htmlFor="optimus-rekomendasi"
+                    className="block text-xs font-bold text-black"
+                  >
+                    Rekomendasi
+                  </label>
+                  <AutoResizeTextarea
+                    id="optimus-rekomendasi"
+                    value={bundle.rekomendasi ?? autoNarrative.rekomendasi}
+                    onChange={(nextVal) =>
+                      updateBundle((prev) => ({
+                        ...prev,
+                        rekomendasi: nextVal,
+                      }))
+                    }
+                    className="w-full rounded border border-slate-300 bg-white p-2.5 text-xs leading-relaxed text-black outline-none focus:border-[#02499C]"
+                  />
+                </div>
+
+                <div className="p-3 space-y-1.5">
+                  <label
+                    htmlFor="optimus-tindak-lanjut"
+                    className="block text-xs font-bold text-black"
+                  >
+                    Tindak Lanjut
+                  </label>
+                  <AutoResizeTextarea
+                    id="optimus-tindak-lanjut"
+                    value={bundle.tindak_lanjut ?? autoNarrative.tindakLanjut}
+                    onChange={(nextVal) =>
+                      updateBundle((prev) => ({
+                        ...prev,
+                        tindak_lanjut: nextVal,
+                      }))
+                    }
+                    className="w-full rounded border border-slate-300 bg-white p-2.5 text-xs leading-relaxed text-black outline-none focus:border-[#02499C]"
+                  />
+                </div>
+              </div>
             </div>
           </div>
         )}

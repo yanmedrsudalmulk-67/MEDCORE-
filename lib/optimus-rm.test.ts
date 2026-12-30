@@ -18,6 +18,7 @@ import {
   createEmptyReviewPulangRow,
   createEmptyReviewRmRow,
   createStarterOptimusBundle,
+  generateOptimusQuantNarrative,
   mapKlpcmRecordsToOptimus24Rows,
   mapSimrsUnitToOptimusRoom,
   mergeKlpcmIntoOptimusBundle,
@@ -156,6 +157,62 @@ test('computeOptimusQuantitativeRecap produces exact 53-row structure and OPTIMU
   assert.equal(recap.summaryRows[1]?.pctOk, 50);
   assert.equal(recap.summaryRows[2]?.pctOk, 100);
   assert.equal(Number(recap.overallAvg.toFixed(2)), 83.33);
+});
+
+test('computeOptimusQuantitativeRecap computes Identitas Pasien, Total Core Average, and regulation-aligned narrative', () => {
+  const bundle = createEmptyOptimusBundle('2026-11');
+  const k1 = createEmptyKelengkapan24Row('2026-11-10');
+  k1.nama_pasien = 'PASIEN A';
+  k1.no_rm = '100001';
+  const k2 = createEmptyKelengkapan24Row('2026-11-11');
+  k2.nama_pasien = 'PASIEN B';
+  k2.no_rm = '100002';
+  bundle.kelengkapan_24jam = [k1, k2];
+
+  const rp1 = createEmptyReviewPulangRow();
+  rp1.no_rm = '100001';
+  rp1.tgl_masuk = '1';
+  rp1.alergi_obat = '0';
+  const rp2 = createEmptyReviewPulangRow();
+  rp2.no_rm = '100002';
+  rp2.tgl_masuk = '1';
+  rp2.alergi_obat = '1';
+  bundle.review_pulang = [rp1, rp2];
+
+  const rm1 = createEmptyReviewRmRow();
+  rm1.no_rm = '100001';
+  rm1.pengembalian_24_jam = '1';
+  rm1.unsur_cppt = '1';
+  rm1.unsur_nyeri_ulang = '0';
+  rm1.unsur_rekonsiliasi_obat = '0';
+  const rm2 = createEmptyReviewRmRow();
+  rm2.no_rm = '100002';
+  rm2.pengembalian_24_jam = '0';
+  rm2.unsur_cppt = '1';
+  rm2.unsur_nyeri_ulang = '1';
+  rm2.unsur_rekonsiliasi_obat = '1';
+  bundle.review_rm = [rm1, rm2];
+
+  const recap = computeOptimusQuantitativeRecap(bundle);
+  assert.equal(recap.hasIdentitasData, true);
+  assert.equal(recap.identitasItems.length, 2);
+  assert.equal(recap.identitasItems[0]?.stat.ada, 2);
+  assert.equal(recap.identitasItems[1]?.stat.ada, 2);
+  assert.equal(recap.avgIdentitas, 100);
+  // Core average: rm1x24 (50%) + identitas (100%) + anamnesis ((100+50)/2 = 75%) + rencana (100%) = 325 / 4 = 81.25%
+  assert.equal(recap.hasTotalCoreAvg, true);
+  assert.equal(Number(recap.totalCoreAvg.toFixed(2)), 81.25);
+  assert.equal(Number(recap.totalCoreNoAvg.toFixed(2)), 18.75);
+
+  const narrative = generateOptimusQuantNarrative(recap, 'November 2026');
+  assert.match(narrative.hasilAnalisis, /November 2026/);
+  assert.match(narrative.hasilAnalisis, /Permenkes RI No\. 24 Tahun 2022/);
+  assert.match(narrative.hasilAnalisis, /Kepmenkes RI No\. 129\/Menkes\/SK\/II\/2008/);
+  assert.match(narrative.hasilAnalisis, /Alergi \(Reaksi Obat\)/);
+  assert.match(narrative.hasilAnalisis, /Rekonsiliasi Obat/);
+  assert.match(narrative.rekomendasi, /1x24 jam/);
+  assert.match(narrative.rekomendasi, /nyeri/i);
+  assert.match(narrative.tindakLanjut, /STARKES MRMIK/);
 });
 
 test('mapKlpcmRecordsToOptimus24Rows and buildOptimusIndicatorInputPayload match OPTIMUS contract', () => {

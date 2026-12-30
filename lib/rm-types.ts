@@ -757,7 +757,8 @@ export interface OutpatientExpeditionRow {
 export type VisitReportSheetTab =
   | 'kunjungan_rajal_ranap'
   | 'kota_luar_kota'
-  | 'ktp_kk';
+  | 'ktp_kk'
+  | 'pasien_meninggal';
 
 export type CensusReportSheetTab =
   | 'rekap_sensus'
@@ -926,6 +927,43 @@ export interface SimrsKtpKkReportPayload {
   rows: SimrsKtpKkPatientRow[];
 }
 
+export type DeceasedServiceFilter = 'all' | 'ranap' | 'rajal';
+
+export interface SimrsDeceasedPatientRow {
+  noRawat: string;
+  noRM: string;
+  namaPasien: string;
+  alamat: string;
+  layanan: 'ranap' | 'rajal';
+  isIgd?: boolean;
+  tglMasuk: string;
+  jamMasuk: string;
+  tglKeluar: string;
+  jamKeluar: string;
+  tglMeninggal?: string;
+  jamMeninggalSimrs?: string;
+  tempatMeninggal?: string;
+  totalBiaya: number;
+  lamaRawat: number | null;
+  diagnosaKode?: string;
+  diagnosaNama?: string;
+  diagnosa?: string;
+  namaDpjp: string;
+  unitNama?: string;
+  statusPulang?: string;
+}
+
+export interface SimrsDeceasedReportPayload {
+  startDate: string;
+  endDate: string;
+  periodLabel: string;
+  source: 'simrs' | 'cache';
+  offline?: boolean;
+  fromCache?: boolean;
+  generatedAt: string;
+  rows: SimrsDeceasedPatientRow[];
+}
+
 export interface VisitReportCountsRow {
   id: string;
   no: number;
@@ -974,6 +1012,8 @@ export interface MedikaStoreState {
   manualVisitReportRowKeys?: string[];
   manualCityVisitKeys?: string[];
   ktpKkKeterangan?: Record<string, string>;
+  deceasedJamMeninggal?: Record<string, string>;
+  deceasedKeterangan?: Record<string, string>;
   optimusBundles?: Record<string, OptimusRekamMedisBundle>;
   wards: WardMaster[];
   doctors: DoctorMaster[];
@@ -1140,6 +1180,8 @@ export interface OptimusRekamMedisBundle {
   penyediaan_rm_rajal: string; // HH:MM:SS e.g. '00:02:00'
   penyediaan_rm_ranap: string; // HH:MM:SS e.g. '00:03:00'
   hasil_analisis: string;
+  rekomendasi?: string;
+  tindak_lanjut?: string;
   remoteRecordId?: string;
   lastPulledAt?: string;
   lastPushedAt?: string;

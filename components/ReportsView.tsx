@@ -293,8 +293,8 @@ export default function ReportsView({
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3.5 sm:gap-4">
         <div>
-          <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-[#02499C] leading-tight text-balance">
-            Pengaturan &amp; Master Data RS
+          <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-black leading-tight text-balance">
+            Pengaturan &amp; <span className="text-[#02499C]">Master Data RS</span>
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-[#5C647D]">
             Kelola master ruang perawatan, kapasitas tempat tidur (TT), serta daftar dokter penanggung jawab pelayanan (DPJP).

@@ -212,8 +212,8 @@ export default function CensusReportView({
       {/* Page Title & Top-Right Period Picker + Actions */}
       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3.5 sm:gap-4">
         <div>
-          <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-[#02499C] leading-tight text-balance">
-            LAPORAN SENSUS RAWAT INAP
+          <h1 className="font-heading text-xl sm:text-[28px] font-bold tracking-tight text-black leading-tight text-balance">
+            LAPORAN SENSUS <span className="text-[#02499C]">RAWAT INAP</span>
           </h1>
           <p className="mt-1 text-xs sm:text-sm text-[#5C647D]">
             Rekapitulasi otomatis dari Sensus Harian Rawat Inap &amp; perhitungan BOR, LOS, TOI, BTO, NDR, dan GDR.

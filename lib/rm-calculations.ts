@@ -32,6 +32,7 @@ import {
   type RmePatientAuditRow,
   type RmeServiceScope,
   type RmeServiceSummary,
+  type SimrsDeceasedPatientRow,
   type SimrsKtpKkPatientRow,
   type SmfCategoryId,
   type SmfCensusReportPayload,
@@ -294,6 +295,79 @@ export function calculateHospitalIndicators(
   return {
     totalTT,
     periodDays,
+    totalHP,
+    totalLD,
+    totalKeluar,
+    totalMeninggalKurang48,
+    totalMeninggalLebih48,
+    bor,
+    avlos,
+    toi,
+    btoPeriod,
+    btoAnnual,
+    ndr,
+    gdr,
+    isIdealBarberJohnson: efficiency.overallIdeal,
+  };
+}
+
+/**
+ * Computes HospitalIndicators from `aggregateCensusReport` so Dashboard KPI cards and Trend charts
+ * match Laporan Sensus 100%:
+ * - Uses full official SK bed capacity (`totalTT`, e.g. 53 TT — never shrinks when a room is empty).
+ * - Uses complete SHRI HP (`pasienSisa jam 24.00 + masukKeluarHariSama`).
+ * - Option B for running/ongoing periods (`endDate >= todayIso` and `startDate <= todayIso`):
+ *   uses month-to-date recorded days (`t = recordedDatesCount`) so the current month reflects true
+ *   active occupancy; completed months always use full calendar `periodDays` (30/31).
+ */
+export function calculateDashboardHospitalIndicators(
+  census: DailyCensusEntry[],
+  censusSheets: DailyCensusSheet[],
+  wards: WardMaster[],
+  selection: CensusReportPeriodSelection,
+  todayIso?: string
+): HospitalIndicators {
+  const refToday = todayIso ?? getLocalTodayIso();
+  const report = aggregateCensusReport(census, censusSheets, wards, selection);
+  const { startDate, endDate, periodDays } = report.periodMeta;
+  const totalTT = report.totalTT;
+  const totalHP = report.totals.hariPerawatan;
+  const totalLD = report.totals.lamaDirawat;
+  const totalKeluar = report.totals.keluarHidupDanMati;
+  const totalMeninggalKurang48 =
+    report.totals.matiKurang48L + report.totals.matiKurang48P;
+  const totalMeninggalLebih48 =
+    report.totals.matiLebih48L + report.totals.matiLebih48P;
+
+  const isOngoingPeriod = startDate <= refToday && endDate >= refToday;
+  const hasRecordedDays = report.recordedDatesCount > 0;
+  const effectiveDays =
+    isOngoingPeriod && hasRecordedDays
+      ? Math.max(1, Math.min(periodDays, report.recordedDatesCount))
+      : periodDays;
+
+  const capacityDays = totalTT * effectiveDays;
+  const bor = capacityDays > 0 ? round1((totalHP / capacityDays) * 100) : 0;
+  const avlos = totalKeluar > 0 ? round1(totalLD / totalKeluar) : 0;
+  const toi =
+    totalKeluar > 0 ? round1(Math.max(0, capacityDays - totalHP) / totalKeluar) : 0;
+  const btoPeriod = totalTT > 0 ? round2(totalKeluar / totalTT) : 0;
+  const btoAnnual =
+    totalTT > 0 && effectiveDays > 0
+      ? round1((totalKeluar / totalTT) * (365 / effectiveDays))
+      : 0;
+  const ndr =
+    totalKeluar > 0 ? round1((totalMeninggalLebih48 / totalKeluar) * 1000) : 0;
+  const gdr =
+    totalKeluar > 0
+      ? round1(((totalMeninggalKurang48 + totalMeninggalLebih48) / totalKeluar) * 1000)
+      : 0;
+
+  const efficiency = evaluateBarberJohnsonEfficiency({ bor, avlos, toi, btoAnnual });
+
+  return {
+    totalTT,
+    periodDays: effectiveDays,
     totalHP,
     totalLD,
     totalKeluar,
@@ -2001,12 +2075,17 @@ export function aggregateCensusReport(
     rows.push(remaining);
   }
 
+  const sumPindahan = rows.reduce((s, r) => s + r.pasienPindahan, 0);
+  const sumDipindahkan = rows.reduce((s, r) => s + r.pasienDipindahkan, 0);
+  const transfersBalanced = sumPindahan === sumDipindahkan;
+
   const totals: CensusReportTotals = {
     pasienAwal: rows.reduce((s, r) => s + r.pasienAwal, 0),
     pasienMasuk: rows.reduce((s, r) => s + r.pasienMasuk, 0),
-    // Inter-ward transfers net to 0 across the whole hospital per official SHRI monthly recap rules
-    pasienPindahan: 0,
-    pasienDipindahkan: 0,
+    // Inter-ward transfers net to 0 when balanced within the period; preserve actual sums
+    // when a transfer crosses a month/period boundary so Juknis RL 3.2 no. 13 stays exact.
+    pasienPindahan: transfersBalanced ? 0 : sumPindahan,
+    pasienDipindahkan: transfersBalanced ? 0 : sumDipindahkan,
     pasienKeluarHidup: rows.reduce((s, r) => s + r.pasienKeluarHidup, 0),
     pasienMati: rows.reduce((s, r) => s + r.pasienMati, 0),
     matiKurang48L: rows.reduce((s, r) => s + r.matiKurang48L, 0),
@@ -3299,7 +3378,9 @@ export function calculateDashboardPeriodicTrend(
   records: MedicalRecordFile[],
   census: DailyCensusEntry[],
   wards: WardMaster[],
-  selection: DashboardTrendSelection
+  selection: DashboardTrendSelection,
+  censusSheets?: DailyCensusSheet[],
+  todayIso?: string
 ): DashboardPeriodicTrendResult {
   const meta = getCensusReportPeriodMeta({
     type: selection.type,
@@ -3319,6 +3400,8 @@ export function calculateDashboardPeriodicTrend(
     endMonth = selection.semester === 1 ? 6 : 12;
   }
 
+  const refToday = todayIso ?? getLocalTodayIso();
+  const sheetsList = censusSheets ?? [];
   const points: DashboardMonthlyTrendPoint[] = [];
   for (let m = startMonth; m <= endMonth; m++) {
     const periodKey = formatPeriodKey(meta.year, m);
@@ -3328,9 +3411,22 @@ export function calculateDashboardPeriodicTrend(
     const kpis = calculateAssemblingKPIs(periodRecs);
 
     const periodCensus = filterCensusByPeriod(census, periodKey);
-    const hasCensus = periodCensus.length > 0;
+    const hasMonthSheets = sheetsList.some((s) => s.tanggal.startsWith(periodKey));
+    const hasCensus = periodCensus.length > 0 || hasMonthSheets;
     const indicators = hasCensus
-      ? calculateHospitalIndicators(periodCensus, wards)
+      ? calculateDashboardHospitalIndicators(
+          census,
+          sheetsList,
+          wards,
+          {
+            type: 'bulanan',
+            year: meta.year,
+            month: m,
+            quarter: 1,
+            semester: 1,
+          },
+          refToday
+        )
       : null;
 
     points.push({
@@ -3985,6 +4081,40 @@ export function summarizeKtpKkRows(
  * Returns the canonical persistence key for a manual KTP/KK Keterangan note.
  */
 export function getKtpKkNoteKey(
+  layanan: 'ranap' | 'rajal',
+  noRawat: string
+): string {
+  return `${layanan}::${noRawat}`;
+}
+
+export function summarizeDeceasedRows(
+  rows: ReadonlyArray<SimrsDeceasedPatientRow>
+): KtpKkRowsSummary {
+  let ranapCount = 0;
+  let rajalCount = 0;
+  let totalBiaya = 0;
+  let totalLamaRawat = 0;
+  for (const row of rows) {
+    if (row.layanan === 'ranap') ranapCount += 1;
+    else rajalCount += 1;
+    totalBiaya += Number(row.totalBiaya) || 0;
+    if (row.layanan === 'ranap' && row.lamaRawat !== null && row.lamaRawat > 0) {
+      totalLamaRawat += row.lamaRawat;
+    }
+  }
+  return {
+    totalPatients: rows.length,
+    ranapCount,
+    rajalCount,
+    totalBiaya,
+    totalLamaRawat,
+  };
+}
+
+/**
+ * Returns the canonical persistence key for manual Data Pasien Meninggal fields (Jam Meninggal & Keterangan).
+ */
+export function getDeceasedNoteKey(
   layanan: 'ranap' | 'rajal',
   noRawat: string
 ): string {

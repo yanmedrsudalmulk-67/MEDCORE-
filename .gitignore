@@ -12,3 +12,4 @@ data/server.pid
 data/simrs-session.json
 data/simrs-outbox.json
 data/simrs-*-cache.json
+data/medika-manual-notes.json

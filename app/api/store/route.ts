@@ -1,8 +1,10 @@
 import { NextResponse } from 'next/server';
 import {
   normalizeStoreState,
+  patchStoreManualNotes,
   readStoreFromFile,
   writeStoreToFile,
+  type StoreManualNotesPatch,
 } from '@/lib/rm-file-store';
 
 export const dynamic = 'force-dynamic';
@@ -69,4 +71,64 @@ export async function PUT(request: Request) {
 
 export async function POST(request: Request) {
   return handleSave(request);
+}
+
+function sanitizeManualNotePatchMap(
+  raw: unknown
+): Record<string, string | null> | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return undefined;
+  }
+  const out: Record<string, string | null> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    const key = k.trim();
+    if (!key) continue;
+    if (v === null) {
+      out[key] = null;
+    } else if (typeof v === 'string') {
+      out[key] = v;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const body = (await request.json()) as Record<string, unknown>;
+    if (!body || typeof body !== 'object' || Array.isArray(body)) {
+      return NextResponse.json(
+        { ok: false, error: 'Format patch tidak valid.' },
+        { status: 400 }
+      );
+    }
+
+    const patch: StoreManualNotesPatch = {
+      deceasedJamMeninggal: sanitizeManualNotePatchMap(body.deceasedJamMeninggal),
+      deceasedKeterangan: sanitizeManualNotePatchMap(body.deceasedKeterangan),
+      ktpKkKeterangan: sanitizeManualNotePatchMap(body.ktpKkKeterangan),
+    };
+
+    if (
+      !patch.deceasedJamMeninggal &&
+      !patch.deceasedKeterangan &&
+      !patch.ktpKkKeterangan
+    ) {
+      return NextResponse.json({
+        ok: true,
+        skipped: true,
+        savedAt: new Date().toISOString(),
+      });
+    }
+
+    const filePath = await patchStoreManualNotes(patch);
+    return NextResponse.json({
+      ok: true,
+      filePath,
+      savedAt: new Date().toISOString(),
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Gagal menyimpan catatan manual.';
+    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+  }
 }

@@ -7,6 +7,7 @@ import type {
   RmeDateBasis,
   RmeMonthlyTrendPoint,
   RmePatientAuditRow,
+  SimrsDeceasedReportPayload,
   SimrsKtpKkReportPayload,
   SmfCensusReportPayload,
   TopDiseasesReportPayload,
@@ -41,6 +42,12 @@ interface KtpKkCacheEnvelope {
   latestKey: string;
   updatedAt: string;
   snapshots: Record<string, SimrsKtpKkReportPayload>;
+}
+
+interface DeceasedCacheEnvelope {
+  latestKey: string;
+  updatedAt: string;
+  snapshots: Record<string, SimrsDeceasedReportPayload>;
 }
 
 interface Rl31CacheEnvelope {
@@ -658,6 +665,77 @@ export async function readSimrsSmfCache(
   const key = makeTopDiseasesKey(startDate, endDate);
   const exact = existing.snapshots[key];
   if (exact && Array.isArray(exact.rows) && exact.rows.length > 0 && exact.totals) {
+    return {
+      exactMatch: true,
+      payload: {
+        ...exact,
+        source: 'cache',
+        offline: true,
+        fromCache: true,
+      },
+    };
+  }
+
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// 7. SIMRS Deceased Patients Cache (`data/simrs-deceased-cache.json`)
+// ---------------------------------------------------------------------------
+
+export async function writeSimrsDeceasedCache(
+  payload: SimrsDeceasedReportPayload,
+  appRoot?: string
+): Promise<void> {
+  const filePath = getDataCachePath('simrs-deceased-cache.json', appRoot);
+  const existing = (await readJsonSafe<DeceasedCacheEnvelope>(filePath)) ?? {
+    latestKey: '',
+    updatedAt: new Date().toISOString(),
+    snapshots: {},
+  };
+
+  const key = makeTopDiseasesKey(payload.startDate, payload.endDate);
+  const prevSnap = existing.snapshots[key];
+  if (payload.rows.length === 0 && prevSnap && prevSnap.rows.length > 0) {
+    return;
+  }
+
+  const storedPayload: SimrsDeceasedReportPayload = {
+    ...payload,
+    source: 'simrs',
+    offline: false,
+    fromCache: false,
+  };
+
+  const nextSnapshots = pruneOldestByTimestamp<SimrsDeceasedReportPayload>(
+    {
+      ...existing.snapshots,
+      [key]: storedPayload,
+    },
+    MAX_TOP_DISEASE_SNAPSHOTS,
+    (item) => item.generatedAt || '',
+    key
+  );
+
+  await atomicWriteCacheJson(filePath, {
+    latestKey: payload.rows.length > 0 || !existing.latestKey ? key : existing.latestKey,
+    updatedAt: new Date().toISOString(),
+    snapshots: nextSnapshots,
+  } satisfies DeceasedCacheEnvelope);
+}
+
+export async function readSimrsDeceasedCache(
+  startDate: string,
+  endDate: string,
+  appRoot?: string
+): Promise<{ payload: SimrsDeceasedReportPayload; exactMatch: boolean } | null> {
+  const filePath = getDataCachePath('simrs-deceased-cache.json', appRoot);
+  const existing = await readJsonSafe<DeceasedCacheEnvelope>(filePath);
+  if (!existing || !existing.snapshots) return null;
+
+  const key = makeTopDiseasesKey(startDate, endDate);
+  const exact = existing.snapshots[key];
+  if (exact && Array.isArray(exact.rows)) {
     return {
       exactMatch: true,
       payload: {

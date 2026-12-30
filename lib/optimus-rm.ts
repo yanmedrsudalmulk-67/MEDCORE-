@@ -525,6 +525,10 @@ export function normalizeOptimusBundle(
         : '00:03:00',
     hasil_analisis:
       typeof obj.hasil_analisis === 'string' ? obj.hasil_analisis : '',
+    rekomendasi:
+      typeof obj.rekomendasi === 'string' ? obj.rekomendasi : undefined,
+    tindak_lanjut:
+      typeof obj.tindak_lanjut === 'string' ? obj.tindak_lanjut : undefined,
     remoteRecordId:
       typeof obj.remoteRecordId === 'string' ? obj.remoteRecordId : undefined,
     lastPulledAt:
@@ -713,8 +717,27 @@ export interface OptimusQuantitativeRecap {
   }>;
   overallAvg: number;
   rm1x24: OptimusQuantItemStat;
+  identitasItems: OptimusQuantSectionItem[];
+  avgIdentitas: number;
+  hasIdentitasData: boolean;
+  totalCoreAvg: number;
+  totalCoreNoAvg: number;
+  hasTotalCoreAvg: boolean;
+  rekonsiliasiObat: OptimusQuantItemStat;
+  sampleCounts: {
+    reviewPulang: number;
+    reviewRm: number;
+    kelengkapan24: number;
+    primarySample: number;
+  };
   sections: OptimusQuantSection[];
   totalTableRows: number;
+}
+
+export interface OptimusAutoNarrative {
+  hasilAnalisis: string;
+  rekomendasi: string;
+  tindakLanjut: string;
 }
 
 function calcStat<T>(rows: ReadonlyArray<T>, key: keyof T): OptimusQuantItemStat {
@@ -749,11 +772,51 @@ export function computeOptimusQuantitativeRecap(
 ): OptimusQuantitativeRecap {
   const filledPulang = bundle.review_pulang.filter(isReviewPulangRowFilled);
   const filledRm = bundle.review_rm.filter(isReviewRmRowFilled);
+  const filled24 = bundle.kelengkapan_24jam.filter(isKelengkapan24RowFilled);
 
   const p = (key: OptimusReviewPulangKey) => calcStat(filledPulang, key);
   const rm = (key: OptimusReviewRmKey) => calcStat(filledRm, key);
 
   const rm1x24 = rm('pengembalian_24_jam');
+  const rekonsiliasiObat = rm('unsur_rekonsiliasi_obat');
+
+  // Section 2: Identitas Pasien derived truthfully from filled bundle rows
+  const nameSource = filled24;
+  const nameAda = nameSource.filter((r) => r.nama_pasien.trim().length > 0).length;
+  const nameJumlah = nameSource.length;
+  const nameTidakAda = Math.max(0, nameJumlah - nameAda);
+
+  const rmNoSource = filled24.length > 0 ? filled24 : filledPulang;
+  const rmNoAda = rmNoSource.filter((r) => r.no_rm.trim().length > 0).length;
+  const rmNoJumlah = rmNoSource.length;
+  const rmNoTidakAda = Math.max(0, rmNoJumlah - rmNoAda);
+
+  const identitasItems: OptimusQuantSectionItem[] = [
+    {
+      no: 'a',
+      label: 'Nama pasien',
+      stat: {
+        ada: nameAda,
+        tidakAda: nameTidakAda,
+        jumlah: nameJumlah,
+        pctOk: nameJumlah > 0 ? (nameAda / nameJumlah) * 100 : 0,
+        pctNo: nameJumlah > 0 ? (nameTidakAda / nameJumlah) * 100 : 0,
+      },
+    },
+    {
+      no: 'b',
+      label: 'No Rekam Medis',
+      stat: {
+        ada: rmNoAda,
+        tidakAda: rmNoTidakAda,
+        jumlah: rmNoJumlah,
+        pctOk: rmNoJumlah > 0 ? (rmNoAda / rmNoJumlah) * 100 : 0,
+        pctNo: rmNoJumlah > 0 ? (rmNoTidakAda / rmNoJumlah) * 100 : 0,
+      },
+    },
+  ];
+  const hasIdentitasData = identitasItems.some((item) => item.stat.jumlah > 0);
+  const avgIdentitas = calcSectionAvg(identitasItems);
 
   const anamnesisItems: OptimusQuantSectionItem[] = [
     { no: 'A', label: 'Tanggal Masuk', stat: p('tgl_masuk') },
@@ -912,6 +975,26 @@ export function computeOptimusQuantitativeRecap(
   ];
 
   const overallAvg = (rm1x24.pctOk + avgIc + avgGc) / 3;
+  const coreEvaluatedAvgs: number[] = [];
+  if (rm1x24.jumlah > 0) coreEvaluatedAvgs.push(rm1x24.pctOk);
+  if (hasIdentitasData) coreEvaluatedAvgs.push(avgIdentitas);
+  if (anamnesisItems.some((i) => i.stat.jumlah > 0)) {
+    coreEvaluatedAvgs.push(avgAnam);
+  }
+  if (rencanaItems.some((i) => i.stat.jumlah > 0)) {
+    coreEvaluatedAvgs.push(avgRencana);
+  }
+  const hasTotalCoreAvg = coreEvaluatedAvgs.length > 0;
+  const totalCoreAvg = hasTotalCoreAvg
+    ? coreEvaluatedAvgs.reduce((sum, v) => sum + v, 0) / coreEvaluatedAvgs.length
+    : 0;
+  const totalCoreNoAvg = hasTotalCoreAvg ? Math.max(0, 100 - totalCoreAvg) : 0;
+  const primarySample = Math.max(
+    filledPulang.length,
+    filledRm.length,
+    filled24.length
+  );
+
   const totalTableRows =
     1 +
     sections.reduce((sum, sec) => sum + 1 + sec.items.length + 1, 0);
@@ -920,8 +1003,209 @@ export function computeOptimusQuantitativeRecap(
     summaryRows,
     overallAvg,
     rm1x24,
+    identitasItems,
+    avgIdentitas,
+    hasIdentitasData,
+    totalCoreAvg,
+    totalCoreNoAvg,
+    hasTotalCoreAvg,
+    rekonsiliasiObat,
+    sampleCounts: {
+      reviewPulang: filledPulang.length,
+      reviewRm: filledRm.length,
+      kelengkapan24: filled24.length,
+      primarySample,
+    },
     sections,
     totalTableRows,
+  };
+}
+
+function fmtIdPct(value: number): string {
+  return `${value.toFixed(2).replace('.', ',')}%`;
+}
+
+function getLowestIncompleteItems(
+  items: ReadonlyArray<OptimusQuantSectionItem>,
+  limit = 4
+): OptimusQuantSectionItem[] {
+  return items
+    .filter((i) => i.stat.jumlah > 0 && i.stat.tidakAda > 0)
+    .sort((a, b) => a.stat.pctOk - b.stat.pctOk || b.stat.tidakAda - a.stat.tidakAda)
+    .slice(0, limit);
+}
+
+/**
+ * Generates regulation-aligned Indonesian medical record narratives (Hasil Analisis,
+ * Rekomendasi, Tindak Lanjut) dynamically from real quantitative recap metrics.
+ * References: Permenkes RI No. 24 Tahun 2022, Kepmenkes RI No. 129/Menkes/SK/II/2008 (SPM RS),
+ * and STARKES Kemenkes RI (Standar MRMIK).
+ */
+export function generateOptimusQuantNarrative(
+  recap: OptimusQuantitativeRecap,
+  periodLabel: string
+): OptimusAutoNarrative {
+  const sampleTotal = recap.sampleCounts.primarySample;
+  if (sampleTotal === 0) {
+    return {
+      hasilAnalisis: `Belum terdapat sampel berkas Rekam Medis Rawat Inap yang terevaluasi untuk periode ${periodLabel}.`,
+      rekomendasi:
+        'Lakukan penarikan/input data audit Review Ringkasan Pulang, Review Rekam Medis, dan Kelengkapan 24 Jam agar hasil analisis mutu dapat disusun sesuai Permenkes RI No. 24 Tahun 2022 dan Kepmenkes No. 129/Menkes/SK/II/2008.',
+      tindakLanjut:
+        'Koordinasikan sinkronisasi data SIMRS Khanza bersama petugas Unit Rekam Medis sebelum penyusunan laporan bulanan MRMIK.',
+    };
+  }
+
+  const anamSec = recap.sections[0];
+  const rencanaSec = recap.sections[1];
+  const icSec = recap.sections[2];
+  const gcSec = recap.sections[3];
+  const kepSec = recap.sections[4];
+
+  const hasAnam = anamSec.items.some((i) => i.stat.jumlah > 0);
+  const hasRencana = rencanaSec.items.some((i) => i.stat.jumlah > 0);
+  const hasIc = icSec.items.some((i) => i.stat.jumlah > 0);
+  const hasGc = gcSec.items.some((i) => i.stat.jumlah > 0);
+  const hasKep = kepSec.items.some((i) => i.stat.jumlah > 0);
+
+  const analysisLines: string[] = [
+    `Berdasarkan hasil analisis kuantitatif rekam medis rawat inap periode ${periodLabel} dengan jumlah sampel sebanyak ${sampleTotal} berkas, dapat disimpulkan sebagai berikut:`,
+  ];
+
+  if (recap.rm1x24.jumlah > 0) {
+    const status1x24 =
+      recap.rm1x24.pctOk >= 100
+        ? 'telah memenuhi standar 100% sesuai Kepmenkes RI No. 129/Menkes/SK/II/2008 tentang SPM Rumah Sakit.'
+        : `belum memenuhi standar 100% sesuai Kepmenkes RI No. 129/Menkes/SK/II/2008 tentang Standar Pelayanan Minimal (SPM) Rumah Sakit dan Permenkes RI No. 24 Tahun 2022 terkait ketepatan waktu penyelesaian Rekam Medis Elektronik.`;
+    analysisLines.push(
+      `- Kelengkapan Pengisian RME 1x24 jam: sebanyak ${recap.rm1x24.ada} berkas (${fmtIdPct(recap.rm1x24.pctOk)}) selesai tepat waktu dan ${recap.rm1x24.tidakAda} berkas (${fmtIdPct(recap.rm1x24.pctNo)}) dari ${recap.rm1x24.jumlah} berkas melebihi batas 24 jam, sehingga ${status1x24}`
+    );
+  }
+
+  if (recap.hasIdentitasData) {
+    const idGaps = getLowestIncompleteItems(recap.identitasItems, 2);
+    analysisLines.push(
+      idGaps.length === 0
+        ? `- Identitas Pasien: capaian rata-rata ${fmtIdPct(recap.avgIdentitas)} (lengkap seluruhnya pada sampel yang dievaluasi).`
+        : `- Identitas Pasien: capaian rata-rata ${fmtIdPct(recap.avgIdentitas)}; terdapat ketidaklengkapan pada ${idGaps.map((i) => `${i.label} (${i.stat.tidakAda} berkas / ${fmtIdPct(i.stat.pctNo)})`).join(', ')}.`
+    );
+  }
+
+  if (hasAnam) {
+    const anamGaps = getLowestIncompleteItems(anamSec.items, 4);
+    analysisLines.push(
+      anamGaps.length === 0
+        ? `- Anamnesis Dan Resume (Ringkasan Pasien Pulang): capaian rata-rata ${fmtIdPct(anamSec.avg)} (lengkap seluruhnya).`
+        : `- Anamnesis Dan Resume (Ringkasan Pasien Pulang): capaian rata-rata ${fmtIdPct(anamSec.avg)} (tidak lengkap ${fmtIdPct(100 - anamSec.avg)}). Unsur prioritas belum lengkap meliputi: ${anamGaps.map((i) => `${i.label} (${i.stat.tidakAda}/${i.stat.jumlah} berkas; ${fmtIdPct(i.stat.pctNo)})`).join(', ')}.`
+    );
+  }
+
+  if (hasRencana) {
+    const renGaps = getLowestIncompleteItems(rencanaSec.items, 4);
+    analysisLines.push(
+      renGaps.length === 0
+        ? `- Rencana Asuhan, Pelaksanaan Asuhan & Tindak Lanjut (CPPT/Dokumentasi): capaian rata-rata ${fmtIdPct(rencanaSec.avg)} (lengkap seluruhnya).`
+        : `- Rencana Asuhan, Pelaksanaan Asuhan & Tindak Lanjut: capaian rata-rata ${fmtIdPct(rencanaSec.avg)} (tidak lengkap ${fmtIdPct(100 - rencanaSec.avg)}). Ketidaklengkapan terbesar pada: ${renGaps.map((i) => `${i.label} (${i.stat.tidakAda}/${i.stat.jumlah} berkas; ${fmtIdPct(i.stat.pctNo)})`).join(', ')}.`
+    );
+  }
+
+  if (recap.hasTotalCoreAvg) {
+    analysisLines.push(
+      `- Total Average Kelengkapan Pengisian Rekam Medis (unsur A–D): ${fmtIdPct(recap.totalCoreAvg)} lengkap dan ${fmtIdPct(recap.totalCoreNoAvg)} tidak lengkap.`
+    );
+  }
+
+  if (hasIc) {
+    const icGaps = getLowestIncompleteItems(icSec.items, 2);
+    analysisLines.push(
+      icGaps.length === 0
+        ? `- Informed Consent: capaian rata-rata ${fmtIdPct(icSec.avg)} (memenuhi standar SPM 100%).`
+        : `- Informed Consent: capaian rata-rata ${fmtIdPct(icSec.avg)} (belum mencapai standar SPM 100%), dengan kekurangan pada ${icGaps.map((i) => `${i.label} (${i.stat.tidakAda}/${i.stat.jumlah} berkas; ${fmtIdPct(i.stat.pctNo)})`).join(', ')}.`
+    );
+  } else {
+    analysisLines.push(
+      '- Informed Consent: belum terdapat data evaluasi/digitalisasi formulir terhubung pada periode ini.'
+    );
+  }
+
+  if (hasGc) {
+    const gcGaps = getLowestIncompleteItems(gcSec.items, 2);
+    analysisLines.push(
+      gcGaps.length === 0
+        ? `- General Consent: capaian rata-rata ${fmtIdPct(gcSec.avg)} (lengkap seluruhnya).`
+        : `- General Consent: capaian rata-rata ${fmtIdPct(gcSec.avg)}, dengan kekurangan pada ${gcGaps.map((i) => `${i.label} (${i.stat.tidakAda}/${i.stat.jumlah} berkas; ${fmtIdPct(i.stat.pctNo)})`).join(', ')}.`
+    );
+  } else {
+    analysisLines.push(
+      '- General Consent: belum terdapat data evaluasi/digitalisasi formulir terhubung pada periode ini.'
+    );
+  }
+
+  if (hasKep) {
+    const kepGaps = getLowestIncompleteItems(kepSec.items, 4);
+    analysisLines.push(
+      kepGaps.length === 0
+        ? `- Pengkajian Keperawatan: capaian rata-rata ${fmtIdPct(kepSec.avg)} (lengkap seluruhnya).`
+        : `- Pengkajian Keperawatan: capaian rata-rata ${fmtIdPct(kepSec.avg)} (tidak lengkap ${fmtIdPct(100 - kepSec.avg)}), dengan temuan pada: ${kepGaps.map((i) => `${i.label} (${i.stat.tidakAda}/${i.stat.jumlah} berkas; ${fmtIdPct(i.stat.pctNo)})`).join(', ')}.`
+    );
+  }
+
+  if (recap.rekonsiliasiObat.jumlah > 0 && recap.rekonsiliasiObat.tidakAda > 0) {
+    analysisLines.push(
+      `- Rekonsiliasi Obat: sebanyak ${recap.rekonsiliasiObat.tidakAda} dari ${recap.rekonsiliasiObat.jumlah} berkas (${fmtIdPct(recap.rekonsiliasiObat.pctNo)}) belum terdokumentasi lengkap.`
+    );
+  }
+
+  // Rekomendasi (prioritized by real < 100% gaps)
+  const rekLines: string[] = [];
+  if (recap.rm1x24.jumlah > 0 && recap.rm1x24.pctOk < 100) {
+    rekLines.push(
+      '1. Meningkatkan kepatuhan penyelesaian, pengesahan, dan pengembalian Rekam Medis Elektronik Rawat Inap ≤ 1x24 jam setelah pasien pulang sesuai Permenkes RI No. 24 Tahun 2022 dan Kepmenkes RI No. 129/Menkes/SK/II/2008.'
+    );
+  }
+  if (hasAnam && anamSec.avg < 100) {
+    rekLines.push(
+      `${rekLines.length + 1}. Mengoptimalkan kelengkapan pengisian Ringkasan Pasien Pulang (resume medis) oleh DPJP — terutama riwayat alergi obat, diagnosa utama, rencana pengobatan lanjutan, tanggal kontrol, dan terapi pulang — serta pengesahan tanda tangan elektronik (TTE).`
+    );
+  }
+  if (hasRencana && rencanaSec.avg < 100) {
+    rekLines.push(
+      `${rekLines.length + 1}. Memperkuat verifikasi CPPT oleh DPJP ≤ 1x24 jam, kelengkapan pencantuman tanggal/jam, serta penerapan komunikasi efektif S-BAR sesuai standar STARKES (MRMIK & SKP).`
+    );
+  }
+  if (!hasIc || icSec.avg < 100 || !hasGc || gcSec.avg < 100) {
+    rekLines.push(
+      `${rekLines.length + 1}. Memastikan seluruh formulir General Consent dan Informed Consent dilengkapi autentikasi pemberi dan penerima informasi (100% standar SPM) serta terdokumentasi/terunggah ke berkas digital SIMRS Khanza.`
+    );
+  }
+  if (hasKep && kepSec.avg < 100) {
+    rekLines.push(
+      `${rekLines.length + 1}. Mendorong kepatuhan perawat ruangan dalam pendokumentasian pengkajian awal dan ulang nyeri, tata laksana nyeri, serta asesmen ulang risiko jatuh secara berkesinambungan.`
+    );
+  }
+  if (recap.rekonsiliasiObat.jumlah > 0 && recap.rekonsiliasiObat.pctOk < 100) {
+    rekLines.push(
+      `${rekLines.length + 1}. Menguatkan koordinasi Instalasi Farmasi dengan DPJP/perawat untuk melengkapi dokumentasi rekonsiliasi obat saat admisi, pindah ruang, dan pulang.`
+    );
+  }
+  if (rekLines.length === 0) {
+    rekLines.push(
+      '1. Mempertahankan capaian kelengkapan pengisian Rekam Medis Elektronik 100% sesuai standar SPM (Kepmenkes No. 129/Menkes/SK/II/2008) dan Permenkes RI No. 24 Tahun 2022 melalui audit mutu berkala.'
+    );
+  }
+
+  // Tindak Lanjut (PDCA / RTL)
+  const tlLines: string[] = [
+    '1. Menyampaikan umpan balik (feedback) hasil audit kuantitatif per ruangan dan per DPJP melalui rapat koordinasi rutin bersama Komite Medik, Bidang Keperawatan, dan Instalasi Farmasi.',
+    '2. Melakukan penguatan validasi kolom wajib (mandatory field) serta pengingat otomatis (alert) pada modul RME SIMRS Khanza sebelum status pasien ditutup pulang.',
+    '3. Menugaskan petugas assembling/MRMIK melakukan pemantauan harian berkas belum lengkap (KLPCM) dan pendampingan langsung ke unit dengan capaian terendah.',
+    '4. Melakukan evaluasi ulang (re-audit) pada periode bulan berikutnya untuk memverifikasi penurunan angka ketidaklengkapan menuju target mutu 100% (Standar STARKES MRMIK).',
+  ];
+
+  return {
+    hasilAnalisis: analysisLines.join('\n'),
+    rekomendasi: rekLines.join('\n'),
+    tindakLanjut: tlLines.join('\n'),
   };
 }
 

@@ -170,6 +170,9 @@ function readLocalStorageBackup(): MedikaStoreState | null {
 
 function writeLocalStorageMirror(next: MedikaStoreState) {
   if (typeof window === 'undefined') return;
+  // Avoid synchronously serializing 30+ MB stores into ~5 MB localStorage (freezes UI thread & throws QuotaExceededError).
+  // Authoritative persistence lives in data/medika-store.json via /api/store.
+  if (next.records.length > 1000) return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
   } catch {
@@ -255,9 +258,21 @@ export default function MedikaApp() {
 
   const userMutatedBeforeHydrateRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
+  const manualNotesDebounceRef = useRef<number | null>(null);
   const simrsBannerTimerRef = useRef<number | null>(null);
   const pendingStateRef = useRef<MedikaStoreState | null>(null);
+  const hasFullStoreDirtyRef = useRef(false);
+  const pendingManualNotesRef = useRef<{
+    deceasedJamMeninggal: Record<string, string | null>;
+    deceasedKeterangan: Record<string, string | null>;
+    ktpKkKeterangan: Record<string, string | null>;
+  }>({
+    deceasedJamMeninggal: {},
+    deceasedKeterangan: {},
+    ktpKkKeterangan: {},
+  });
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
+  const manualNotesQueueRef = useRef<Promise<void>>(Promise.resolve());
   const writebackQueueRef = useRef<Promise<void>>(Promise.resolve());
   const isSavingDataRef = useRef(false);
   const activeTabRef = useRef<ActiveTab>(activeTab);
@@ -298,14 +313,133 @@ export default function MedikaApp() {
     simrsStatusRef.current = simrsStatus;
   }, [simrsStatus]);
 
+  const hasPendingManualNotes = useCallback(() => {
+    const p = pendingManualNotesRef.current;
+    return (
+      Object.keys(p.deceasedJamMeninggal).length > 0 ||
+      Object.keys(p.deceasedKeterangan).length > 0 ||
+      Object.keys(p.ktpKkKeterangan).length > 0
+    );
+  }, []);
+
+  const overlayPendingManualNotes = useCallback(
+    (incoming: MedikaStoreState): MedikaStoreState => {
+      const p = pendingManualNotesRef.current;
+      const applyMap = (
+        base: Record<string, string> | undefined,
+        patch: Record<string, string | null>
+      ): Record<string, string> | undefined => {
+        if (Object.keys(patch).length === 0) return base;
+        const next: Record<string, string> = { ...(base ?? {}) };
+        for (const [k, v] of Object.entries(patch)) {
+          if (v === null || v.trim() === '') {
+            delete next[k];
+          } else {
+            next[k] = v;
+          }
+        }
+        return Object.keys(next).length > 0 ? next : undefined;
+      };
+      if (!hasPendingManualNotes()) return incoming;
+      return {
+        ...incoming,
+        deceasedJamMeninggal: applyMap(
+          incoming.deceasedJamMeninggal,
+          p.deceasedJamMeninggal
+        ),
+        deceasedKeterangan: applyMap(
+          incoming.deceasedKeterangan,
+          p.deceasedKeterangan
+        ),
+        ktpKkKeterangan: applyMap(incoming.ktpKkKeterangan, p.ktpKkKeterangan),
+      };
+    },
+    [hasPendingManualNotes]
+  );
+
+  const flushManualNotesPatch = useCallback((): Promise<boolean> => {
+    if (manualNotesDebounceRef.current !== null) {
+      window.clearTimeout(manualNotesDebounceRef.current);
+      manualNotesDebounceRef.current = null;
+    }
+
+    const p = pendingManualNotesRef.current;
+    const payload: {
+      deceasedJamMeninggal?: Record<string, string | null>;
+      deceasedKeterangan?: Record<string, string | null>;
+      ktpKkKeterangan?: Record<string, string | null>;
+    } = {};
+
+    if (Object.keys(p.deceasedJamMeninggal).length > 0) {
+      payload.deceasedJamMeninggal = { ...p.deceasedJamMeninggal };
+    }
+    if (Object.keys(p.deceasedKeterangan).length > 0) {
+      payload.deceasedKeterangan = { ...p.deceasedKeterangan };
+    }
+    if (Object.keys(p.ktpKkKeterangan).length > 0) {
+      payload.ktpKkKeterangan = { ...p.ktpKkKeterangan };
+    }
+
+    if (
+      !payload.deceasedJamMeninggal &&
+      !payload.deceasedKeterangan &&
+      !payload.ktpKkKeterangan
+    ) {
+      return manualNotesQueueRef.current.then(() => true);
+    }
+
+    let ok = true;
+    const nextTask = manualNotesQueueRef.current
+      .catch(() => {})
+      .then(async () => {
+        try {
+          const response = await fetch('/api/store', {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          if (!response.ok) {
+            ok = false;
+            return;
+          }
+          // Only clear keys whose pending value was NOT superseded while in flight
+          const clearSent = (
+            bucket:
+              | 'deceasedJamMeninggal'
+              | 'deceasedKeterangan'
+              | 'ktpKkKeterangan'
+          ) => {
+            const sent = payload[bucket];
+            if (!sent) return;
+            const current = pendingManualNotesRef.current[bucket];
+            for (const [k, v] of Object.entries(sent)) {
+              if (current[k] === v) {
+                delete current[k];
+              }
+            }
+          };
+          clearSent('deceasedJamMeninggal');
+          clearSent('deceasedKeterangan');
+          clearSent('ktpKkKeterangan');
+        } catch {
+          ok = false;
+        }
+      });
+
+    manualNotesQueueRef.current = nextTask;
+    return nextTask.then(() => ok);
+  }, []);
+
   const persistStoreToFile = useCallback(
     (stateToSave: MedikaStoreState): Promise<boolean> => {
       pendingStateRef.current = null;
+      hasFullStoreDirtyRef.current = false;
 
       let ok = true;
       const nextTask = saveQueueRef.current
         .catch(() => {})
         .then(async () => {
+          await manualNotesQueueRef.current.catch(() => {});
           try {
             const response = await fetch('/api/store', {
               method: 'PUT',
@@ -334,6 +468,7 @@ export default function MedikaApp() {
       options?: { immediate?: boolean }
     ) => {
       userMutatedBeforeHydrateRef.current = true;
+      hasFullStoreDirtyRef.current = true;
       setHasUnsavedChanges(true);
       const next = updateExternalStore(updater);
       pendingStateRef.current = next;
@@ -405,6 +540,30 @@ export default function MedikaApp() {
   // Flush any pending debounced edits when closing or hiding the tab
   useEffect(() => {
     function flushPendingSave() {
+      if (manualNotesDebounceRef.current !== null) {
+        window.clearTimeout(manualNotesDebounceRef.current);
+        manualNotesDebounceRef.current = null;
+      }
+      if (hasPendingManualNotes()) {
+        const p = pendingManualNotesRef.current;
+        const patchBody = JSON.stringify({
+          ...(Object.keys(p.deceasedJamMeninggal).length > 0
+            ? { deceasedJamMeninggal: p.deceasedJamMeninggal }
+            : {}),
+          ...(Object.keys(p.deceasedKeterangan).length > 0
+            ? { deceasedKeterangan: p.deceasedKeterangan }
+            : {}),
+          ...(Object.keys(p.ktpKkKeterangan).length > 0
+            ? { ktpKkKeterangan: p.ktpKkKeterangan }
+            : {}),
+        });
+        fetch('/api/store', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: patchBody,
+          keepalive: true,
+        }).catch(() => {});
+      }
       if (debounceTimerRef.current !== null) {
         window.clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;
@@ -439,8 +598,11 @@ export default function MedikaApp() {
       if (debounceTimerRef.current !== null) {
         window.clearTimeout(debounceTimerRef.current);
       }
+      if (manualNotesDebounceRef.current !== null) {
+        window.clearTimeout(manualNotesDebounceRef.current);
+      }
     };
-  }, []);
+  }, [hasPendingManualNotes]);
 
   // Auto-dismiss feedback toast
   useEffect(() => {
@@ -451,6 +613,7 @@ export default function MedikaApp() {
 
   function isUserEditingField(): boolean {
     if (pendingStateRef.current !== null) return true;
+    if (hasPendingManualNotes()) return true;
     if (typeof document === 'undefined') return false;
     const tag = document.activeElement?.tagName;
     return tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
@@ -537,7 +700,9 @@ export default function MedikaApp() {
               simrsStatusRef.current = data.status;
             }
             if (data.ok && !data.offline && data.state) {
-              replaceExternalStore(normalizeDoctorAvatars(data.state));
+              replaceExternalStore(
+                overlayPendingManualNotes(normalizeDoctorAvatars(data.state))
+              );
               if (!currentOpts?.silent) {
                 const flushed = data.flushedOutboxCount ?? 0;
                 setToastMessage(
@@ -571,7 +736,7 @@ export default function MedikaApp() {
         setIsSimrsSyncing(false);
       }
     },
-    []
+    [overlayPendingManualNotes]
   );
 
   const handleSimrsWriteback = useCallback(
@@ -629,13 +794,29 @@ export default function MedikaApp() {
         debounceTimerRef.current = null;
       }
 
-      const snapshot = readClientStore();
+      const needFullSave =
+        hasFullStoreDirtyRef.current || pendingStateRef.current !== null;
+      const snapshot = needFullSave ? readClientStore() : null;
       pendingStateRef.current = null;
 
       await writebackQueueRef.current.catch(() => {});
-      const savedLocal = await persistStoreToFile(snapshot);
+
+      const savedNotes = await flushManualNotesPatch();
+      let savedLocal = savedNotes;
+      if (savedLocal && needFullSave && snapshot) {
+        savedLocal = await persistStoreToFile(snapshot);
+      }
       if (!savedLocal) {
         setToastMessage('Gagal menyimpan data ke folder lokal aplikasi.');
+        return;
+      }
+
+      setHasUnsavedChanges(false);
+
+      // On Laporan tab (Data Pasien Meninggal / KTP-KK), manual notes are already persisted
+      // via fast PATCH and tables pull live SIMRS directly — skip blocking on a full 9-query sync.
+      if (activeTabRef.current === 'laporan' && !needFullSave) {
+        setToastMessage('Data tersimpan permanen di aplikasi.');
         return;
       }
 
@@ -649,6 +830,7 @@ export default function MedikaApp() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            scope: activeTabRef.current === 'laporan' ? 'visit' : 'full',
             date: syncDate,
             reportPeriod: activeReportPeriodRef.current,
             klpcmStartDate: activeKlpcmPeriodRef.current?.startDate,
@@ -669,10 +851,11 @@ export default function MedikaApp() {
           setSimrsStatus(data.status);
           simrsStatusRef.current = data.status;
         }
-        setHasUnsavedChanges(false);
 
         if (data.ok && !data.offline && data.state) {
-          replaceExternalStore(normalizeDoctorAvatars(data.state));
+          replaceExternalStore(
+            overlayPendingManualNotes(normalizeDoctorAvatars(data.state))
+          );
           setToastMessage(
             'Data tersimpan permanen & tersinkronisasi dengan SIMRS Khanza.'
           );
@@ -682,7 +865,6 @@ export default function MedikaApp() {
           );
         }
       } catch {
-        setHasUnsavedChanges(false);
         setToastMessage(
           'Data tersimpan permanen di folder aplikasi (akan sinkron otomatis saat terhubung LAN RS).'
         );
@@ -691,7 +873,7 @@ export default function MedikaApp() {
       isSavingDataRef.current = false;
       setIsSavingData(false);
     }
-  }, [persistStoreToFile]);
+  }, [flushManualNotesPatch, overlayPendingManualNotes, persistStoreToFile]);
 
   const triggerSimrsConnectedBanner = useCallback(() => {
     setShowSimrsConnectedBanner(true);
@@ -1496,19 +1678,54 @@ export default function MedikaApp() {
     );
   }
 
-  function handleUpdateKtpKkKeterangan(key: string, value: string) {
-    setStore((prev) => {
-      const nextMap = { ...(prev.ktpKkKeterangan ?? {}) };
-      if (value === '') {
-        delete nextMap[key];
-      } else {
-        nextMap[key] = value;
+  const queueManualNoteField = useCallback(
+    (
+      bucket:
+        | 'deceasedJamMeninggal'
+        | 'deceasedKeterangan'
+        | 'ktpKkKeterangan',
+      key: string,
+      value: string
+    ) => {
+      userMutatedBeforeHydrateRef.current = true;
+      setHasUnsavedChanges(true);
+      const isEmpty = value.trim() === '';
+      pendingManualNotesRef.current[bucket][key] = isEmpty ? null : value;
+
+      updateExternalStore((prev) => {
+        const nextMap = { ...(prev[bucket] ?? {}) };
+        if (isEmpty) {
+          delete nextMap[key];
+        } else {
+          nextMap[key] = value;
+        }
+        return {
+          ...prev,
+          [bucket]: Object.keys(nextMap).length > 0 ? nextMap : undefined,
+        };
+      });
+
+      if (manualNotesDebounceRef.current !== null) {
+        window.clearTimeout(manualNotesDebounceRef.current);
       }
-      return {
-        ...prev,
-        ktpKkKeterangan: Object.keys(nextMap).length > 0 ? nextMap : undefined,
-      };
-    });
+      manualNotesDebounceRef.current = window.setTimeout(() => {
+        manualNotesDebounceRef.current = null;
+        void flushManualNotesPatch();
+      }, 350);
+    },
+    [flushManualNotesPatch]
+  );
+
+  function handleUpdateKtpKkKeterangan(key: string, value: string) {
+    queueManualNoteField('ktpKkKeterangan', key, value);
+  }
+
+  function handleUpdateDeceasedJamMeninggal(key: string, value: string) {
+    queueManualNoteField('deceasedJamMeninggal', key, value);
+  }
+
+  function handleUpdateDeceasedKeterangan(key: string, value: string) {
+    queueManualNoteField('deceasedKeterangan', key, value);
   }
 
   function handleSaveOptimusBundle(
@@ -1663,11 +1880,18 @@ export default function MedikaApp() {
                 <VisitReportsView
                   data={store.visitReports}
                   ktpKkKeterangan={store.ktpKkKeterangan}
+                  deceasedJamMeninggal={store.deceasedJamMeninggal}
+                  deceasedKeterangan={store.deceasedKeterangan}
                   onUpdateKunjunganRow={handleUpdateKunjunganRow}
                   onUpdateKunjunganBulanLabel={handleUpdateKunjunganBulanLabel}
                   onUpdateCityVisitRow={handleUpdateCityVisitRow}
                   onUpdateCityVisitYear={handleUpdateCityVisitYear}
                   onUpdateKtpKkKeterangan={handleUpdateKtpKkKeterangan}
+                  onUpdateDeceasedJamMeninggal={handleUpdateDeceasedJamMeninggal}
+                  onUpdateDeceasedKeterangan={handleUpdateDeceasedKeterangan}
+                  onFlushManualNotes={() => {
+                    void flushManualNotesPatch();
+                  }}
                   onExportCsv={(filename, content, feedback) => {
                     triggerDownload(filename, content, 'text/csv;charset=utf-8');
                     showFeedback(feedback);

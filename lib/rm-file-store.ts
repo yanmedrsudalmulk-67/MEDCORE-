@@ -23,6 +23,67 @@ export interface StoreReadResult {
 
 const RETRYABLE_FS_CODES = new Set(['EPERM', 'EBUSY', 'EACCES']);
 let writeQueue: Promise<void> = Promise.resolve();
+let manualNotesWriteQueue: Promise<void> = Promise.resolve();
+
+function resolveManualNotesFilePath(storeFilePath: string): string {
+  if (path.basename(storeFilePath) === 'medika-store.json') {
+    return path.join(path.dirname(storeFilePath), 'medika-manual-notes.json');
+  }
+  return `${storeFilePath}.manual-notes.json`;
+}
+
+type ManualNotesSidecar = {
+  deceasedJamMeninggal?: Record<string, string | null>;
+  deceasedKeterangan?: Record<string, string | null>;
+  ktpKkKeterangan?: Record<string, string | null>;
+};
+
+async function readManualNotesSidecar(
+  storeFilePath: string
+): Promise<ManualNotesSidecar> {
+  const sidecarPath = resolveManualNotesFilePath(storeFilePath);
+  try {
+    const raw = await fs.readFile(sidecarPath, 'utf8');
+    if (!raw.trim()) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    return parsed as ManualNotesSidecar;
+  } catch {
+    return {};
+  }
+}
+
+function mergeManualNotesSidecarIntoState(
+  state: MedikaStoreState,
+  sidecar: ManualNotesSidecar
+): MedikaStoreState {
+  const hasAny =
+    Boolean(sidecar.deceasedJamMeninggal) ||
+    Boolean(sidecar.deceasedKeterangan) ||
+    Boolean(sidecar.ktpKkKeterangan);
+  if (!hasAny) return state;
+
+  return {
+    ...state,
+    deceasedJamMeninggal: applyManualNoteMapPatch(
+      state.deceasedJamMeninggal,
+      sidecar.deceasedJamMeninggal,
+      true
+    ),
+    deceasedKeterangan: applyManualNoteMapPatch(
+      state.deceasedKeterangan,
+      sidecar.deceasedKeterangan,
+      true
+    ),
+    ktpKkKeterangan: applyManualNoteMapPatch(
+      state.ktpKkKeterangan,
+      sidecar.ktpKkKeterangan,
+      true
+    ),
+  };
+}
 
 /**
  * Resolves the application root directory even when launched from `.next/standalone`.
@@ -517,6 +578,37 @@ export function normalizeStoreState(raw: unknown): MedikaStoreState | null {
             : {};
         })()
       : {}),
+    ...(obj.deceasedJamMeninggal &&
+    typeof obj.deceasedJamMeninggal === 'object' &&
+    !Array.isArray(obj.deceasedJamMeninggal)
+      ? (() => {
+          const entries = Object.entries(obj.deceasedJamMeninggal).filter(
+            ([k, v]) =>
+              typeof k === 'string' &&
+              k.trim() !== '' &&
+              typeof v === 'string'
+          );
+          return entries.length > 0
+            ? { deceasedJamMeninggal: Object.fromEntries(entries) }
+            : {};
+        })()
+      : {}),
+    ...(obj.deceasedKeterangan &&
+    typeof obj.deceasedKeterangan === 'object' &&
+    !Array.isArray(obj.deceasedKeterangan)
+      ? (() => {
+          const entries = Object.entries(obj.deceasedKeterangan).filter(
+            ([k, v]) =>
+              typeof k === 'string' &&
+              k.trim() !== '' &&
+              typeof v === 'string' &&
+              v.trim() !== ''
+          );
+          return entries.length > 0
+            ? { deceasedKeterangan: Object.fromEntries(entries) }
+            : {};
+        })()
+      : {}),
     ...(obj.optimusBundles &&
     typeof obj.optimusBundles === 'object' &&
     !Array.isArray(obj.optimusBundles) &&
@@ -588,36 +680,51 @@ async function renameWithWindowsRetry(
 export async function readStoreFromFile(
   filePath: string = resolveStoreFilePath()
 ): Promise<StoreReadResult> {
-  try {
-    const raw = await fs.readFile(filePath, 'utf8');
-    if (!raw.trim()) {
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const [raw, sidecar] = await Promise.all([
+        fs.readFile(filePath, 'utf8'),
+        readManualNotesSidecar(filePath),
+      ]);
+      if (!raw.trim()) {
+        return {
+          state: mergeManualNotesSidecarIntoState(INITIAL_MEDIKA_STATE, sidecar),
+          fileExists: false,
+          filePath,
+        };
+      }
+      const parsed = JSON.parse(normalizeLegacyText(raw)) as unknown;
+      const normalized = normalizeStoreState(parsed);
+      if (!normalized) {
+        throw new Error('Struktur file penyimpanan data medika-store.json tidak valid.');
+      }
       return {
-        state: INITIAL_MEDIKA_STATE,
-        fileExists: false,
+        state: mergeManualNotesSidecarIntoState(normalized, sidecar),
+        fileExists: true,
         filePath,
       };
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException)?.code;
+      if (code === 'ENOENT') {
+        const sidecar = await readManualNotesSidecar(filePath);
+        return {
+          state: mergeManualNotesSidecarIntoState(INITIAL_MEDIKA_STATE, sidecar),
+          fileExists: false,
+          filePath,
+        };
+      }
+      lastErr = err;
+      const isRetryable =
+        (code && RETRYABLE_FS_CODES.has(code)) || err instanceof SyntaxError;
+      if (isRetryable && attempt < 2) {
+        await delay(50 * (attempt + 1));
+        continue;
+      }
+      throw err;
     }
-    const parsed = JSON.parse(normalizeLegacyText(raw)) as unknown;
-    const normalized = normalizeStoreState(parsed);
-    if (!normalized) {
-      throw new Error('Struktur file penyimpanan data medika-store.json tidak valid.');
-    }
-    return {
-      state: normalized,
-      fileExists: true,
-      filePath,
-    };
-  } catch (err) {
-    const code = (err as NodeJS.ErrnoException)?.code;
-    if (code === 'ENOENT') {
-      return {
-        state: INITIAL_MEDIKA_STATE,
-        fileExists: false,
-        filePath,
-      };
-    }
-    throw err;
   }
+  throw lastErr;
 }
 
 /**
@@ -632,13 +739,15 @@ export async function writeStoreToFile(
     throw new Error('Payload store tidak valid untuk disimpan ke file.');
   }
 
-  const serialized = `${JSON.stringify(normalized, null, 2)}\n`;
   const targetDir = path.dirname(filePath);
   const tempPath = `${filePath}.${process.pid}.tmp`;
 
   const task = writeQueue
     .catch(() => {})
     .then(async () => {
+      const sidecar = await readManualNotesSidecar(filePath);
+      const merged = mergeManualNotesSidecarIntoState(normalized, sidecar);
+      const serialized = JSON.stringify(merged);
       await fs.mkdir(targetDir, { recursive: true });
       await fs.writeFile(tempPath, serialized, 'utf8');
       await renameWithWindowsRetry(tempPath, filePath, serialized);
@@ -647,4 +756,103 @@ export async function writeStoreToFile(
   writeQueue = task;
   await task;
   return filePath;
+}
+
+export interface StoreManualNotesPatch {
+  deceasedJamMeninggal?: Record<string, string | null>;
+  deceasedKeterangan?: Record<string, string | null>;
+  ktpKkKeterangan?: Record<string, string | null>;
+}
+
+function applyManualNoteMapPatch(
+  existing: Record<string, string> | undefined,
+  patch: Record<string, string | null> | undefined,
+  trimEmptyAsDelete: boolean
+): Record<string, string> | undefined {
+  if (!patch) return existing;
+  const next: Record<string, string> = { ...(existing ?? {}) };
+  for (const [k, v] of Object.entries(patch)) {
+    const key = k.trim();
+    if (!key) continue;
+    if (v === null || (trimEmptyAsDelete && v.trim() === '') || v === '') {
+      delete next[key];
+    } else {
+      next[key] = v;
+    }
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+function mergeSidecarBucket(
+  existing: Record<string, string | null> | undefined,
+  patch: Record<string, string | null> | undefined
+): Record<string, string | null> | undefined {
+  if (!patch) return existing;
+  const next: Record<string, string | null> = { ...(existing ?? {}) };
+  for (const [k, v] of Object.entries(patch)) {
+    const key = k.trim();
+    if (!key) continue;
+    next[key] = v === null || v.trim() === '' ? null : v;
+  }
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+/**
+ * Instant, serialized partial update for manual report note maps
+ * (`deceasedJamMeninggal`, `deceasedKeterangan`, `ktpKkKeterangan`) stored in a
+ * tiny sidecar JSON file (`data/medika-manual-notes.json`), avoiding rewriting
+ * the 30+ MB `medika-store.json` on every edit and eliminating sync races.
+ */
+export async function patchStoreManualNotes(
+  patch: StoreManualNotesPatch,
+  filePath: string = resolveStoreFilePath()
+): Promise<string> {
+  const sidecarPath = resolveManualNotesFilePath(filePath);
+  const task = manualNotesWriteQueue
+    .catch(() => {})
+    .then(async () => {
+      const current = await readManualNotesSidecar(filePath);
+      const nextSidecar: ManualNotesSidecar = {
+        ...(mergeSidecarBucket(
+          current.deceasedJamMeninggal,
+          patch.deceasedJamMeninggal
+        )
+          ? {
+              deceasedJamMeninggal: mergeSidecarBucket(
+                current.deceasedJamMeninggal,
+                patch.deceasedJamMeninggal
+              ),
+            }
+          : {}),
+        ...(mergeSidecarBucket(
+          current.deceasedKeterangan,
+          patch.deceasedKeterangan
+        )
+          ? {
+              deceasedKeterangan: mergeSidecarBucket(
+                current.deceasedKeterangan,
+                patch.deceasedKeterangan
+              ),
+            }
+          : {}),
+        ...(mergeSidecarBucket(current.ktpKkKeterangan, patch.ktpKkKeterangan)
+          ? {
+              ktpKkKeterangan: mergeSidecarBucket(
+                current.ktpKkKeterangan,
+                patch.ktpKkKeterangan
+              ),
+            }
+          : {}),
+      };
+      const serialized = JSON.stringify(nextSidecar);
+      const targetDir = path.dirname(sidecarPath);
+      const tempPath = `${sidecarPath}.${process.pid}.tmp`;
+      await fs.mkdir(targetDir, { recursive: true });
+      await fs.writeFile(tempPath, serialized, 'utf8');
+      await renameWithWindowsRetry(tempPath, sidecarPath, serialized);
+    });
+
+  manualNotesWriteQueue = task;
+  await task;
+  return sidecarPath;
 }

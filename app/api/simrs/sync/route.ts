@@ -302,8 +302,12 @@ export async function POST(request: Request) {
     await writeSimrsOutbox(remainingOutbox);
 
     if (isVisitOnlyScope) {
+      const latestStore = (await readStoreFromFile()).state;
       const nextState = {
         ...currentState,
+        ktpKkKeterangan: latestStore.ktpKkKeterangan,
+        deceasedJamMeninggal: latestStore.deceasedJamMeninggal,
+        deceasedKeterangan: latestStore.deceasedKeterangan,
         visitReports: mergeSimrsVisitReports(
           currentState.visitReports,
           pulled.visitReports,
@@ -376,8 +380,12 @@ export async function POST(request: Request) {
       }
     );
 
+    const latestStore = (await readStoreFromFile()).state;
     const nextState = {
       ...currentState,
+      ktpKkKeterangan: latestStore.ktpKkKeterangan,
+      deceasedJamMeninggal: latestStore.deceasedJamMeninggal,
+      deceasedKeterangan: latestStore.deceasedKeterangan,
       records: mergedRecords,
       censusSheets: reconciledCensus.censusSheets,
       census: reconciledCensus.census,

@@ -462,7 +462,7 @@ export default function AssemblingView({
       <div className="neu-card rounded-[22px] sm:rounded-[26px] p-4 sm:p-5 border-t-4 border-t-[#02499C]">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <h1 className="font-heading text-lg sm:text-2xl font-bold tracking-tight text-black">
-            Monitoring &amp; Rekap KLPCM
+            Monitoring &amp; <span className="text-[#02499C]">Rekap KLPCM</span>
           </h1>
         </div>
 

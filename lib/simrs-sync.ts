@@ -17,6 +17,8 @@ import {
   type OutpatientExpeditionRow,
   type Rl31ReportPayload,
   type Rl31ServiceCategory,
+  type SimrsDeceasedPatientRow,
+  type SimrsDeceasedReportPayload,
   type SimrsKtpKkPatientRow,
   type SimrsKtpKkReportPayload,
   type SimrsPendingMutation,
@@ -270,6 +272,11 @@ async function queryInpatientStaysForWindow(
          SELECT 1 FROM kamar_inap ki_prev
          WHERE ki_prev.no_rawat = ki.no_rawat
            AND ki_prev.stts_pulang = 'Pindah Kamar'
+           AND NOT (
+             ki_prev.kd_kamar = ki.kd_kamar
+             AND ki_prev.tgl_masuk = ki.tgl_masuk
+             AND ki_prev.jam_masuk = ki.jam_masuk
+           )
            AND (
              ki_prev.tgl_keluar < ki.tgl_masuk
              OR (ki_prev.tgl_keluar = ki.tgl_masuk AND ki_prev.jam_keluar <= ki.jam_masuk)
@@ -2797,6 +2804,624 @@ export async function pullKtpKkPatientsFromSimrs(
     const cmpDate = b.tglMasuk.localeCompare(a.tglMasuk);
     if (cmpDate !== 0) return cmpDate;
     const cmpTime = b.jamMasuk.localeCompare(a.jamMasuk);
+    if (cmpTime !== 0) return cmpTime;
+    return b.noRawat.localeCompare(a.noRawat);
+  });
+
+  return {
+    startDate,
+    endDate,
+    periodLabel,
+    source: 'simrs',
+    generatedAt: new Date().toISOString(),
+    rows: combinedRows,
+  };
+}
+
+interface RawDeceasedRalanRow extends RawKtpKkRalanRow {
+  kd_poli: string | null;
+}
+
+interface RawPasienMatiRow extends RowDataPacket {
+  no_rkm_medis: string;
+  tanggal: string | null;
+  jam: string | null;
+  temp_meninggal: string | null;
+  keterangan: string | null;
+  icd1: string | null;
+  nm_penyakit_icd1: string | null;
+  nm_pasien: string | null;
+  alamat: string | null;
+  nm_kel: string | null;
+  nm_kec: string | null;
+  nm_kab: string | null;
+  nm_dokter: string | null;
+  matched_no_rawat: string | null;
+  matched_status_lanjut: string | null;
+  matched_tgl_reg: string | null;
+  matched_jam_reg: string | null;
+  matched_kd_poli: string | null;
+  matched_nm_poli: string | null;
+  matched_reg_dokter: string | null;
+}
+
+function isIgdPoli(kdPoli?: string | null, nmPoli?: string | null): boolean {
+  const kd = String(kdPoli ?? '').trim().toUpperCase();
+  const nm = String(nmPoli ?? '').trim().toUpperCase();
+  return (
+    kd === 'IGDK' ||
+    kd === 'IGD' ||
+    kd === 'UGD' ||
+    nm === 'IGD' ||
+    nm === 'UGD' ||
+    nm.includes('IGD') ||
+    nm.includes('GAWAT DARURAT')
+  );
+}
+
+/**
+ * Pulls all deceased patients (Rawat Inap `kamar_inap.stts_pulang='Meninggal'`,
+ * Rawat Jalan/IGD `reg_periksa.stts='Meninggal'`, and standalone `pasien_mati` entries)
+ * from SIMRS Khanza for the given date window, enriched with address, timestamps,
+ * billing total, length of stay, primary ICD-10 diagnosis, DPJP, and SIMRS death time if recorded.
+ */
+export async function pullDeceasedPatientsFromSimrs(
+  conn: Connection,
+  startDate: string,
+  endDate: string,
+  periodLabel: string
+): Promise<SimrsDeceasedReportPayload> {
+  const [ranapLegs, ralanRows, pasienMatiRows] = await Promise.all([
+    conn
+      .query<RawKtpKkRanapRow[]>(
+        `SELECT
+           rp.no_rawat,
+           rp.no_rkm_medis,
+           p.nm_pasien,
+           p.alamat,
+           kel.nm_kel,
+           kec.nm_kec,
+           kab.nm_kab,
+           DATE_FORMAT(rp.tgl_registrasi, '%Y-%m-%d') AS tgl_registrasi,
+           TIME_FORMAT(rp.jam_reg, '%H:%i:%s') AS jam_reg,
+           dr.nm_dokter AS reg_dokter_nm,
+           DATE_FORMAT(ki.tgl_masuk, '%Y-%m-%d') AS ki_tgl_masuk,
+           TIME_FORMAT(ki.jam_masuk, '%H:%i:%s') AS ki_jam_masuk,
+           DATE_FORMAT(ki.tgl_keluar, '%Y-%m-%d') AS ki_tgl_keluar,
+           TIME_FORMAT(ki.jam_keluar, '%H:%i:%s') AS ki_jam_keluar,
+           ki.lama,
+           ki.stts_pulang,
+           ki.diagnosa_awal,
+           ki.diagnosa_akhir,
+           b.nm_bangsal,
+           pp.totalpiutang AS piutang_total
+         FROM reg_periksa rp
+         JOIN pasien p ON p.no_rkm_medis = rp.no_rkm_medis
+         LEFT JOIN kelurahan kel ON kel.kd_kel = p.kd_kel
+         LEFT JOIN kecamatan kec ON kec.kd_kec = p.kd_kec
+         LEFT JOIN kabupaten kab ON kab.kd_kab = p.kd_kab
+         LEFT JOIN dokter dr ON dr.kd_dokter = rp.kd_dokter
+         JOIN kamar_inap ki ON ki.no_rawat = rp.no_rawat
+         LEFT JOIN kamar k ON k.kd_kamar = ki.kd_kamar
+         LEFT JOIN bangsal b ON b.kd_bangsal = k.kd_bangsal
+         LEFT JOIN piutang_pasien pp ON pp.no_rawat = rp.no_rawat
+         WHERE rp.stts != 'Batal'
+           AND EXISTS (
+             SELECT 1 FROM kamar_inap ki_m
+             WHERE ki_m.no_rawat = rp.no_rawat
+               AND (ki_m.stts_pulang LIKE '%Meninggal%' OR ki_m.stts_pulang = '+')
+               AND ki_m.tgl_keluar BETWEEN ? AND ?
+           )
+         ORDER BY rp.no_rawat ASC, ki.tgl_masuk ASC, ki.jam_masuk ASC`,
+        [startDate, endDate]
+      )
+      .then(([rows]) => rows)
+      .catch(() => [] as RawKtpKkRanapRow[]),
+    conn
+      .query<RawDeceasedRalanRow[]>(
+        `SELECT
+           rp.no_rawat,
+           rp.no_rkm_medis,
+           p.nm_pasien,
+           p.alamat,
+           kel.nm_kel,
+           kec.nm_kec,
+           kab.nm_kab,
+           DATE_FORMAT(rp.tgl_registrasi, '%Y-%m-%d') AS tgl_registrasi,
+           TIME_FORMAT(rp.jam_reg, '%H:%i:%s') AS jam_reg,
+           dr.nm_dokter,
+           rp.kd_poli,
+           po.nm_poli,
+           DATE_FORMAT(nj.tanggal, '%Y-%m-%d') AS nota_tgl,
+           TIME_FORMAT(nj.jam, '%H:%i:%s') AS nota_jam,
+           DATE_FORMAT(mut.kembali, '%Y-%m-%d %H:%i:%s') AS mutasi_kembali,
+           pp.totalpiutang AS piutang_total
+         FROM reg_periksa rp
+         JOIN pasien p ON p.no_rkm_medis = rp.no_rkm_medis
+         LEFT JOIN kelurahan kel ON kel.kd_kel = p.kd_kel
+         LEFT JOIN kecamatan kec ON kec.kd_kec = p.kd_kec
+         LEFT JOIN kabupaten kab ON kab.kd_kab = p.kd_kab
+         LEFT JOIN dokter dr ON dr.kd_dokter = rp.kd_dokter
+         LEFT JOIN poliklinik po ON po.kd_poli = rp.kd_poli
+         LEFT JOIN nota_jalan nj ON nj.no_rawat = rp.no_rawat
+         LEFT JOIN mutasi_berkas mut ON mut.no_rawat = rp.no_rawat
+         LEFT JOIN piutang_pasien pp ON pp.no_rawat = rp.no_rawat
+         WHERE rp.status_lanjut = 'Ralan'
+           AND rp.stts != 'Batal'
+           AND (rp.stts LIKE '%Meninggal%' OR rp.stts LIKE '%Mati%' OR rp.stts = 'DOA')
+           AND rp.tgl_registrasi BETWEEN ? AND ?
+         ORDER BY rp.tgl_registrasi DESC, rp.jam_reg DESC`,
+        [startDate, endDate]
+      )
+      .then(([rows]) => rows)
+      .catch(() => [] as RawDeceasedRalanRow[]),
+    conn
+      .query<RawPasienMatiRow[]>(
+        `SELECT
+           pm.no_rkm_medis,
+           DATE_FORMAT(pm.tanggal, '%Y-%m-%d') AS tanggal,
+           TIME_FORMAT(pm.jam, '%H:%i:%s') AS jam,
+           pm.temp_meninggal,
+           pm.keterangan,
+           pm.icd1,
+           pen.nm_penyakit AS nm_penyakit_icd1,
+           p.nm_pasien,
+           p.alamat,
+           kel.nm_kel,
+           kec.nm_kec,
+           kab.nm_kab,
+           d.nm_dokter,
+           (SELECT rp2.no_rawat FROM reg_periksa rp2
+            WHERE rp2.no_rkm_medis = pm.no_rkm_medis
+              AND rp2.stts != 'Batal'
+              AND rp2.tgl_registrasi <= pm.tanggal
+            ORDER BY rp2.tgl_registrasi DESC, rp2.jam_reg DESC LIMIT 1) AS matched_no_rawat,
+           (SELECT rp2.status_lanjut FROM reg_periksa rp2
+            WHERE rp2.no_rkm_medis = pm.no_rkm_medis
+              AND rp2.stts != 'Batal'
+              AND rp2.tgl_registrasi <= pm.tanggal
+            ORDER BY rp2.tgl_registrasi DESC, rp2.jam_reg DESC LIMIT 1) AS matched_status_lanjut,
+           (SELECT DATE_FORMAT(rp2.tgl_registrasi, '%Y-%m-%d') FROM reg_periksa rp2
+            WHERE rp2.no_rkm_medis = pm.no_rkm_medis
+              AND rp2.stts != 'Batal'
+              AND rp2.tgl_registrasi <= pm.tanggal
+            ORDER BY rp2.tgl_registrasi DESC, rp2.jam_reg DESC LIMIT 1) AS matched_tgl_reg,
+           (SELECT TIME_FORMAT(rp2.jam_reg, '%H:%i:%s') FROM reg_periksa rp2
+            WHERE rp2.no_rkm_medis = pm.no_rkm_medis
+              AND rp2.stts != 'Batal'
+              AND rp2.tgl_registrasi <= pm.tanggal
+            ORDER BY rp2.tgl_registrasi DESC, rp2.jam_reg DESC LIMIT 1) AS matched_jam_reg,
+           (SELECT rp2.kd_poli FROM reg_periksa rp2
+            WHERE rp2.no_rkm_medis = pm.no_rkm_medis
+              AND rp2.stts != 'Batal'
+              AND rp2.tgl_registrasi <= pm.tanggal
+            ORDER BY rp2.tgl_registrasi DESC, rp2.jam_reg DESC LIMIT 1) AS matched_kd_poli,
+           (SELECT po2.nm_poli FROM reg_periksa rp2
+            LEFT JOIN poliklinik po2 ON po2.kd_poli = rp2.kd_poli
+            WHERE rp2.no_rkm_medis = pm.no_rkm_medis
+              AND rp2.stts != 'Batal'
+              AND rp2.tgl_registrasi <= pm.tanggal
+            ORDER BY rp2.tgl_registrasi DESC, rp2.jam_reg DESC LIMIT 1) AS matched_nm_poli,
+           (SELECT d2.nm_dokter FROM reg_periksa rp2
+            LEFT JOIN dokter d2 ON d2.kd_dokter = rp2.kd_dokter
+            WHERE rp2.no_rkm_medis = pm.no_rkm_medis
+              AND rp2.stts != 'Batal'
+              AND rp2.tgl_registrasi <= pm.tanggal
+            ORDER BY rp2.tgl_registrasi DESC, rp2.jam_reg DESC LIMIT 1) AS matched_reg_dokter
+         FROM pasien_mati pm
+         JOIN pasien p ON p.no_rkm_medis = pm.no_rkm_medis
+         LEFT JOIN kelurahan kel ON kel.kd_kel = p.kd_kel
+         LEFT JOIN kecamatan kec ON kec.kd_kec = p.kd_kec
+         LEFT JOIN kabupaten kab ON kab.kd_kab = p.kd_kab
+         LEFT JOIN dokter d ON d.kd_dokter = pm.kd_dokter
+         LEFT JOIN penyakit pen ON pen.kd_penyakit = pm.icd1
+         WHERE pm.tanggal BETWEEN DATE_SUB(?, INTERVAL 1 DAY) AND DATE_ADD(?, INTERVAL 2 DAY)`,
+        [startDate, endDate]
+      )
+      .then(([rows]) => rows)
+      .catch(() => [] as RawPasienMatiRow[]),
+  ]);
+
+  const pasienMatiByRm = new Map<string, RawPasienMatiRow>();
+  for (const pm of pasienMatiRows) {
+    const rm = String(pm.no_rkm_medis ?? '').trim();
+    if (rm) pasienMatiByRm.set(rm, pm);
+  }
+
+  const ranapByRawat = new Map<
+    string,
+    {
+      first: RawKtpKkRanapRow;
+      last: RawKtpKkRanapRow;
+      totalLama: number;
+      hasOpenStay: boolean;
+    }
+  >();
+  for (const leg of ranapLegs) {
+    const nr = String(leg.no_rawat ?? '').trim();
+    if (!nr) continue;
+    const tKel = normalizeSqlDateText(leg.ki_tgl_keluar);
+    const existing = ranapByRawat.get(nr);
+    if (!existing) {
+      ranapByRawat.set(nr, {
+        first: leg,
+        last: leg,
+        totalLama: Number(leg.lama) || 0,
+        hasOpenStay: tKel === '',
+      });
+    } else {
+      existing.last = leg;
+      existing.totalLama += Number(leg.lama) || 0;
+      if (tKel === '') existing.hasOpenStay = true;
+    }
+  }
+
+  const coveredRmSet = new Set<string>();
+  const coveredRawatSet = new Set<string>();
+  for (const [nr, ep] of ranapByRawat.entries()) {
+    coveredRawatSet.add(nr);
+    coveredRmSet.add(String(ep.first.no_rkm_medis ?? '').trim());
+  }
+  const uniqueRalanRows: RawDeceasedRalanRow[] = [];
+  for (const r of ralanRows) {
+    const nr = String(r.no_rawat ?? '').trim();
+    if (!nr || coveredRawatSet.has(nr)) continue;
+    coveredRawatSet.add(nr);
+    coveredRmSet.add(String(r.no_rkm_medis ?? '').trim());
+    uniqueRalanRows.push(r);
+  }
+
+  // Standalone pasien_mati entries within [startDate, endDate] not yet captured in Ranap/Ralan
+  const standalonePmRows: RawPasienMatiRow[] = [];
+  for (const pm of pasienMatiRows) {
+    const rm = String(pm.no_rkm_medis ?? '').trim();
+    const pmDate = normalizeSqlDateText(pm.tanggal);
+    const matchedNr = String(pm.matched_no_rawat ?? '').trim();
+    if (!rm || !pmDate || pmDate < startDate || pmDate > endDate) continue;
+    if (coveredRmSet.has(rm) || (matchedNr && coveredRawatSet.has(matchedNr))) {
+      continue;
+    }
+    coveredRmSet.add(rm);
+    if (matchedNr) coveredRawatSet.add(matchedNr);
+    standalonePmRows.push(pm);
+  }
+
+  const allRawatList = Array.from(coveredRawatSet);
+  const ranapRawatList = Array.from(ranapByRawat.keys());
+
+  const [billingSums, dpjpRows, bayarInapSums, bayarJalanSums, diagnosaRows] =
+    allRawatList.length > 0
+      ? await Promise.all([
+          queryOptionalChunkedRows<RawBillingSumRow>(
+            conn,
+            allRawatList,
+            (p) =>
+              `SELECT no_rawat, SUM(totalbiaya) AS total_biaya FROM billing WHERE no_rawat IN (${p}) GROUP BY no_rawat`
+          ),
+          ranapRawatList.length > 0
+            ? queryOptionalChunkedRows<RawDpjpNameRow>(
+                conn,
+                ranapRawatList,
+                (p) =>
+                  `SELECT dp.no_rawat, d.nm_dokter FROM dpjp_ranap dp JOIN dokter d ON d.kd_dokter = dp.kd_dokter WHERE dp.no_rawat IN (${p})`
+              )
+            : Promise.resolve([] as RawDpjpNameRow[]),
+          ranapRawatList.length > 0
+            ? queryOptionalChunkedRows<RawBillingSumRow>(
+                conn,
+                ranapRawatList,
+                (p) =>
+                  `SELECT no_rawat, SUM(besar_bayar) AS total_biaya FROM detail_nota_inap WHERE no_rawat IN (${p}) GROUP BY no_rawat`
+              )
+            : Promise.resolve([] as RawBillingSumRow[]),
+          queryOptionalChunkedRows<RawBillingSumRow>(
+            conn,
+            allRawatList,
+            (p) =>
+              `SELECT no_rawat, SUM(besar_bayar) AS total_biaya FROM detail_nota_jalan WHERE no_rawat IN (${p}) GROUP BY no_rawat`
+          ),
+          queryOptionalChunkedRows<RawKtpKkDiagnosaRow>(
+            conn,
+            allRawatList,
+            (p) =>
+              `SELECT dp.no_rawat, dp.status, dp.prioritas, dp.kd_penyakit, pen.nm_penyakit
+               FROM diagnosa_pasien dp
+               LEFT JOIN penyakit pen ON pen.kd_penyakit = dp.kd_penyakit
+               WHERE dp.no_rawat IN (${p})
+                 AND TRIM(COALESCE(dp.kd_penyakit, '')) NOT IN ('', '-')
+               ORDER BY dp.prioritas ASC`
+          ),
+        ])
+      : [[], [], [], [], []];
+
+  const billingMap = new Map<string, number>();
+  for (const b of billingSums) {
+    billingMap.set(b.no_rawat, Number(b.total_biaya) || 0);
+  }
+  const bayarInapMap = new Map<string, number>();
+  for (const b of bayarInapSums) {
+    bayarInapMap.set(b.no_rawat, Number(b.total_biaya) || 0);
+  }
+  const bayarJalanMap = new Map<string, number>();
+  for (const b of bayarJalanSums) {
+    bayarJalanMap.set(b.no_rawat, Number(b.total_biaya) || 0);
+  }
+  const dpjpMap = new Map<string, string[]>();
+  for (const d of dpjpRows) {
+    const nm = String(d.nm_dokter ?? '').trim();
+    if (!nm) continue;
+    const list = dpjpMap.get(d.no_rawat) ?? [];
+    if (!list.includes(nm)) list.push(nm);
+    dpjpMap.set(d.no_rawat, list);
+  }
+  const diagnosaMap = new Map<string, RawKtpKkDiagnosaRow[]>();
+  for (const dg of diagnosaRows) {
+    const nr = String(dg.no_rawat ?? '').trim();
+    if (!nr) continue;
+    const list = diagnosaMap.get(nr) ?? [];
+    list.push(dg);
+    diagnosaMap.set(nr, list);
+  }
+
+  const resolvePatientDiagnosis = (
+    nr: string,
+    preferStatus: 'Ranap' | 'Ralan',
+    fallbackTexts: Array<string | null | undefined> = [],
+    pmIcd1?: string | null,
+    pmIcd1Name?: string | null
+  ): { diagnosaKode: string; diagnosaNama: string; diagnosa: string } => {
+    const candidates = nr ? (diagnosaMap.get(nr) ?? []) : [];
+    const sorted = [...candidates].sort((a, b) => {
+      const aMatch = String(a.status ?? '').trim() === preferStatus ? 0 : 1;
+      const bMatch = String(b.status ?? '').trim() === preferStatus ? 0 : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+      return (Number(a.prioritas) || 99) - (Number(b.prioritas) || 99);
+    });
+    const best = sorted[0];
+    if (best) {
+      const kd = String(best.kd_penyakit ?? '').trim();
+      const nm = String(best.nm_penyakit ?? '').trim();
+      if (kd && nm) {
+        return { diagnosaKode: kd, diagnosaNama: nm, diagnosa: `${kd} - ${nm}` };
+      }
+      if (kd) {
+        return { diagnosaKode: kd, diagnosaNama: '', diagnosa: kd };
+      }
+    }
+    const cleanPmIcd = String(pmIcd1 ?? '').trim();
+    if (cleanPmIcd && cleanPmIcd !== '-') {
+      const cleanPmNm = String(pmIcd1Name ?? '').trim();
+      return {
+        diagnosaKode: cleanPmIcd,
+        diagnosaNama: cleanPmNm,
+        diagnosa: cleanPmNm ? `${cleanPmIcd} - ${cleanPmNm}` : cleanPmIcd,
+      };
+    }
+    for (const raw of fallbackTexts) {
+      const txt = String(raw ?? '').trim();
+      if (txt && txt !== '-') {
+        return { diagnosaKode: '', diagnosaNama: txt, diagnosa: txt };
+      }
+    }
+    return { diagnosaKode: '', diagnosaNama: '', diagnosa: '-' };
+  };
+
+  const combinedRows: SimrsDeceasedPatientRow[] = [];
+
+  for (const [nr, ep] of ranapByRawat.entries()) {
+    const { first, last, totalLama, hasOpenStay } = ep;
+    const rm = String(first.no_rkm_medis ?? '').trim();
+    const pm = pasienMatiByRm.get(rm);
+    const tglMasuk =
+      normalizeSqlDateText(first.ki_tgl_masuk) ||
+      normalizeSqlDateText(first.tgl_registrasi);
+    const jamMasuk =
+      normalizeSqlTimeText(first.ki_jam_masuk) ||
+      normalizeSqlTimeText(first.jam_reg);
+    const tglKeluar = hasOpenStay ? '' : normalizeSqlDateText(last.ki_tgl_keluar);
+    const jamKeluar = hasOpenStay ? '' : normalizeSqlTimeText(last.ki_jam_keluar);
+
+    const pmDate = pm ? normalizeSqlDateText(pm.tanggal) : '';
+    const pmTime = pm ? normalizeSqlTimeText(pm.jam) : '';
+    const pmMatchesStay =
+      Boolean(pmDate) &&
+      (!tglMasuk || pmDate >= tglMasuk) &&
+      (!tglKeluar || calculateDaysBetween(tglKeluar, pmDate) <= 2);
+
+    const billVal = billingMap.get(nr) ?? 0;
+    const piutangVal = Number(first.piutang_total) || 0;
+    const bayarVal = bayarInapMap.get(nr) ?? 0;
+    const totalBiaya = billVal > 0 ? billVal : piutangVal > 0 ? piutangVal : bayarVal;
+
+    const dpjpList = dpjpMap.get(nr) ?? [];
+    const namaDpjp =
+      dpjpList.length > 0
+        ? dpjpList.join(', ')
+        : String(first.reg_dokter_nm ?? '').trim() || '-';
+    const diagInfo = resolvePatientDiagnosis(
+      nr,
+      'Ranap',
+      [last.diagnosa_akhir, first.diagnosa_awal],
+      pmMatchesStay ? pm?.icd1 : undefined,
+      pmMatchesStay ? pm?.nm_penyakit_icd1 : undefined
+    );
+
+    // Match live SIMRS Khanza `kamar_inap.lama` directly (same rule as Ranap & Rajal KTP/KK)
+    const lamaRawat = totalLama > 0 ? totalLama : hasOpenStay ? null : 1;
+
+    combinedRows.push({
+      noRawat: nr,
+      noRM: rm,
+      namaPasien: String(first.nm_pasien ?? '').trim() || '-',
+      alamat: formatPatientFullAddress(
+        first.alamat,
+        first.nm_kel,
+        first.nm_kec,
+        first.nm_kab
+      ),
+      layanan: 'ranap',
+      tglMasuk,
+      jamMasuk,
+      tglKeluar,
+      jamKeluar,
+      tglMeninggal: (pmMatchesStay && pmDate) || tglKeluar,
+      jamMeninggalSimrs: pmMatchesStay && pmTime ? pmTime.slice(0, 5) : '',
+      tempatMeninggal:
+        pmMatchesStay && pm?.temp_meninggal && pm.temp_meninggal !== '-'
+          ? pm.temp_meninggal
+          : undefined,
+      totalBiaya: Math.round(totalBiaya),
+      lamaRawat,
+      diagnosaKode: diagInfo.diagnosaKode,
+      diagnosaNama: diagInfo.diagnosaNama,
+      diagnosa: diagInfo.diagnosa,
+      namaDpjp,
+      unitNama: String(last.nm_bangsal ?? '').trim() || 'Rawat Inap',
+      statusPulang: String(last.stts_pulang ?? '').trim() || 'Meninggal',
+    });
+  }
+
+  for (const r of uniqueRalanRows) {
+    const nr = String(r.no_rawat ?? '').trim();
+    const rm = String(r.no_rkm_medis ?? '').trim();
+    const pm = pasienMatiByRm.get(rm);
+    const tglMasuk = normalizeSqlDateText(r.tgl_registrasi);
+    const jamMasuk = normalizeSqlTimeText(r.jam_reg);
+    const pmDate = pm ? normalizeSqlDateText(pm.tanggal) : '';
+    const pmTime = pm ? normalizeSqlTimeText(pm.jam) : '';
+    const pmMatchesVisit =
+      Boolean(pmDate) &&
+      (!tglMasuk ||
+        (pmDate >= tglMasuk && calculateDaysBetween(tglMasuk, pmDate) <= 2));
+
+    let tglKeluar = normalizeSqlDateText(r.nota_tgl);
+    let jamKeluar = normalizeSqlTimeText(r.nota_jam);
+    if (!tglKeluar && r.mutasi_kembali) {
+      const mkDate = normalizeSqlDateText(r.mutasi_kembali);
+      if (mkDate) {
+        tglKeluar = mkDate;
+        jamKeluar = normalizeSqlTimeText(String(r.mutasi_kembali).slice(11, 19));
+      }
+    }
+    if (!tglKeluar && pmMatchesVisit && pmDate) {
+      tglKeluar = pmDate;
+      jamKeluar = pmTime;
+    }
+
+    const billVal = billingMap.get(nr) ?? 0;
+    const piutangVal = Number(r.piutang_total) || 0;
+    const bayarVal = bayarJalanMap.get(nr) ?? 0;
+    const totalBiaya = billVal > 0 ? billVal : piutangVal > 0 ? piutangVal : bayarVal;
+    const diagInfo = resolvePatientDiagnosis(
+      nr,
+      'Ralan',
+      [],
+      pmMatchesVisit ? pm?.icd1 : undefined,
+      pmMatchesVisit ? pm?.nm_penyakit_icd1 : undefined
+    );
+
+    combinedRows.push({
+      noRawat: nr,
+      noRM: rm,
+      namaPasien: String(r.nm_pasien ?? '').trim() || '-',
+      alamat: formatPatientFullAddress(r.alamat, r.nm_kel, r.nm_kec, r.nm_kab),
+      layanan: 'rajal',
+      isIgd: isIgdPoli(r.kd_poli, r.nm_poli),
+      tglMasuk,
+      jamMasuk,
+      tglKeluar,
+      jamKeluar,
+      tglMeninggal: (pmMatchesVisit && pmDate) || tglKeluar || tglMasuk,
+      jamMeninggalSimrs: pmMatchesVisit && pmTime ? pmTime.slice(0, 5) : '',
+      tempatMeninggal:
+        pmMatchesVisit && pm?.temp_meninggal && pm.temp_meninggal !== '-'
+          ? pm.temp_meninggal
+          : undefined,
+      totalBiaya: Math.round(totalBiaya),
+      lamaRawat: null,
+      diagnosaKode: diagInfo.diagnosaKode,
+      diagnosaNama: diagInfo.diagnosaNama,
+      diagnosa: diagInfo.diagnosa,
+      namaDpjp: String(r.nm_dokter ?? '').trim() || '-',
+      unitNama: String(r.nm_poli ?? '').trim() || 'Rawat Jalan',
+      statusPulang: 'Meninggal',
+    });
+  }
+
+  for (const pm of standalonePmRows) {
+    const rm = String(pm.no_rkm_medis ?? '').trim();
+    const pmDate = normalizeSqlDateText(pm.tanggal);
+    const pmTime = normalizeSqlTimeText(pm.jam);
+    const nr = String(pm.matched_no_rawat ?? '').trim() || `PM-${rm}-${pmDate}`;
+    const layanan: 'ranap' | 'rajal' =
+      String(pm.matched_status_lanjut ?? '').trim() === 'Ranap'
+        ? 'ranap'
+        : 'rajal';
+    const tglMasuk = normalizeSqlDateText(pm.matched_tgl_reg) || pmDate;
+    const jamMasuk = normalizeSqlTimeText(pm.matched_jam_reg) || pmTime;
+    const billVal = pm.matched_no_rawat ? (billingMap.get(nr) ?? 0) : 0;
+    const bayarVal = pm.matched_no_rawat
+      ? ((layanan === 'ranap' ? bayarInapMap.get(nr) : bayarJalanMap.get(nr)) ?? 0)
+      : 0;
+    const totalBiaya = billVal > 0 ? billVal : bayarVal;
+    const diagInfo = resolvePatientDiagnosis(
+      pm.matched_no_rawat ? nr : '',
+      layanan === 'ranap' ? 'Ranap' : 'Ralan',
+      [],
+      pm.icd1,
+      pm.nm_penyakit_icd1
+    );
+
+    combinedRows.push({
+      noRawat: nr,
+      noRM: rm,
+      namaPasien: String(pm.nm_pasien ?? '').trim() || '-',
+      alamat: formatPatientFullAddress(
+        pm.alamat,
+        pm.nm_kel,
+        pm.nm_kec,
+        pm.nm_kab
+      ),
+      layanan,
+      isIgd:
+        layanan === 'rajal' && isIgdPoli(pm.matched_kd_poli, pm.matched_nm_poli),
+      tglMasuk,
+      jamMasuk,
+      tglKeluar: pmDate,
+      jamKeluar: pmTime,
+      tglMeninggal: pmDate,
+      jamMeninggalSimrs: pmTime ? pmTime.slice(0, 5) : '',
+      tempatMeninggal:
+        pm.temp_meninggal && pm.temp_meninggal !== '-'
+          ? pm.temp_meninggal
+          : undefined,
+      totalBiaya: Math.round(totalBiaya),
+      lamaRawat:
+        layanan === 'ranap' && tglMasuk && pmDate
+          ? Math.max(1, calculateDaysBetween(tglMasuk, pmDate))
+          : null,
+      diagnosaKode: diagInfo.diagnosaKode,
+      diagnosaNama: diagInfo.diagnosaNama,
+      diagnosa: diagInfo.diagnosa,
+      namaDpjp:
+        String(pm.matched_reg_dokter ?? '').trim() ||
+        String(pm.nm_dokter ?? '').trim() ||
+        '-',
+      unitNama:
+        String(pm.matched_nm_poli ?? '').trim() ||
+        (layanan === 'ranap' ? 'Rawat Inap' : 'Rawat Jalan'),
+      statusPulang: 'Meninggal',
+    });
+  }
+
+  combinedRows.sort((a, b) => {
+    const aDate = a.tglKeluar || a.tglMeninggal || a.tglMasuk;
+    const bDate = b.tglKeluar || b.tglMeninggal || b.tglMasuk;
+    const cmpDate = bDate.localeCompare(aDate);
+    if (cmpDate !== 0) return cmpDate;
+    const aTime = a.jamKeluar || a.jamMeninggalSimrs || a.jamMasuk;
+    const bTime = b.jamKeluar || b.jamMeninggalSimrs || b.jamMasuk;
+    const cmpTime = bTime.localeCompare(aTime);
     if (cmpTime !== 0) return cmpTime;
     return b.noRawat.localeCompare(a.noRawat);
   });

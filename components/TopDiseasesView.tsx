@@ -319,9 +319,9 @@ export default function TopDiseasesView({
       <section className="neu-card rounded-[26px] p-4 sm:p-5 lg:p-6 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5">
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="font-heading text-lg sm:text-xl font-bold text-black">
-              10 Besar Penyakit &amp; Penyebab Kematian
-            </h2>
+            <h1 className="font-heading text-lg sm:text-2xl font-bold tracking-tight text-black">
+              10 Besar Penyakit &amp; <span className="text-[#02499C]">Penyebab Kematian</span>
+            </h1>
             <span
               className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
                 activeData.source === 'simrs' && !activeData.offline
