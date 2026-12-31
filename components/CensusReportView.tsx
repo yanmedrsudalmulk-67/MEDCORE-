@@ -694,7 +694,16 @@ export default function CensusReportView({
                 <td className={tdTotal}>{report.totals.keluarHidupDanMati}</td>
                 <td className={tdTotal}>{report.totals.lamaDirawat}</td>
                 <td className={tdTotal}>{report.totals.masukKeluarHariSama}</td>
-                <td className={tdTotal}>{report.totals.hariPerawatan}</td>
+                <td
+                  className={tdTotal}
+                  title={
+                    report.totals.hariPerawatan < report.totals.lamaDirawat
+                      ? `HP SHRI (${report.totals.hariPerawatan}) < LD (${report.totals.lamaDirawat}) karena pasien akhir (${report.totals.pasienSisa}) lebih rendah dari pasien awal (${report.totals.pasienAwal}) akibat limpahan LD lintas bulan.`
+                      : 'Hari Perawatan (+1 anti-hitung ganda per bed, maks. kapasitas TT/hari)'
+                  }
+                >
+                  {report.totals.hariPerawatan}
+                </td>
                 <td className={tdTotal}>{report.totals.kelasVip}</td>
                 <td className={tdTotal}>{report.totals.kelas1}</td>
                 <td className={tdTotal}>{report.totals.kelas2}</td>
@@ -863,12 +872,19 @@ export default function CensusReportView({
               </p>
               <div className="sm:col-span-2 border-t border-[#E2E8F0] pt-1.5 text-[10.5px] leading-relaxed text-[#475569] space-y-0.5">
                 <p>
-                  <span className="font-bold text-black">Hari Perawatan (HP)</span> = Pasien Sisa (jam 24.00) + Masuk &amp; Keluar hari sama
+                  <span className="font-bold text-black">Hari Perawatan (HP)</span> = Pasien Sisa (jam 24.00) + Masuk &amp; Keluar hari sama + Pulang (+1 bila bed tidak langsung dipakai pasien baru, maks. kapasitas TT/hari)
                 </p>
                 <p>
-                  <span className="font-bold text-black">Lama Dirawat (LD)</span> = Tanggal Keluar − Tanggal Masuk.
+                  <span className="font-bold text-black">Lama Dirawat (LD)</span> = Tanggal Keluar − Tanggal Masuk (min. 1 hari bila masuk &amp; keluar hari sama).
                 </p>
               </div>
+              {report.totals.hariPerawatan < report.totals.lamaDirawat && (
+                <div className="sm:col-span-2 mt-1 rounded-lg border border-[#F59E0B]/40 bg-[#FFFBEB] px-3 py-2 text-[10.5px] leading-relaxed text-[#92400E]">
+                  <span className="font-bold">Catatan Validasi SIRS Online v3.0.0:</span> Pada periode ini{' '}
+                  <span className="font-mono font-bold">HP SHRI ({report.totals.hariPerawatan}) &lt; LD ({report.totals.lamaDirawat})</span>{' '}
+                  karena jumlah pasien akhir ({report.totals.pasienSisa}) lebih rendah dari pasien awal ({report.totals.pasienAwal}) akibat limpahan Lama Dirawat pasien lintas bulan. Metode SHRI tetap akurat untuk BOR riil tanpa inflasi &gt;100%; perhatikan validasi Poin 15 (HP &ge; LD) bila menginput manual ke portal SIRS Online.
+                </div>
+              )}
             </div>
           </div>
         </div>

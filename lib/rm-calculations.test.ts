@@ -53,6 +53,7 @@ import {
   getLocalDateTimeSql,
   getLocalTodayIso,
   isReturnOnTime,
+  isSirsRl5ExcludedIcd3,
   isSirsRlExcludedIcd3,
   normalizeSirsIcd3Code,
   summarizeDeceasedRows,
@@ -717,13 +718,13 @@ test('Juknis RL 3.2: deceased LD, intra-group transfer filtering, and actual mid
   assert.equal(umum.lamaDirawat, 4);
   assert.equal(report.totals.lamaDirawat, 4);
 
-  // 4) Actual midnight occupied HP by class:
+  // 4) Actual occupied HP by class (+1 anti-double-count per bed):
   //    Nov 1 UMUM: A(K1) + B(K1) + C(K2) = 3 HP -> K1=2, K2=1
-  //    Nov 2 UMUM: A(K2) + X(K3) = 2 HP -> K2=1, K3=1
-  //    Total UMUM: 5 HP -> K1=2, K2=2, K3=1 (NOT movement-weighted!)
-  assert.equal(umum.hariPerawatan, 5);
-  assert.equal(umum.kelas1, 2);
-  assert.equal(umum.kelas2, 2);
+  //    Nov 2 UMUM: A(K2) + X(K3) = 2 HP sisa + B(K1, vacated bed A2) + C(K2, vacated bed F1) = 4 HP -> K1=1, K2=2, K3=1
+  //    Total UMUM: 7 HP -> K1=3, K2=3, K3=1 (exact per-bed class allocation)
+  assert.equal(umum.hariPerawatan, 7);
+  assert.equal(umum.kelas1, 3);
+  assert.equal(umum.kelas2, 3);
   assert.equal(umum.kelas3, 1);
   assert.equal(umum.nonKelas, 0);
 });
@@ -767,11 +768,11 @@ test('Juknis RL 3.2 no. 13 preserves transfer totals on JUMLAH row when transfer
   assert.equal(balancedSisa, report.totals.pasienSisa);
 });
 
-test('Sensus Harian uses Gaya B 4 SIRS groups while Rekap Sensus 21 Kolom aggregates into UMUM, ICU, PERINATOLOGI, ISOLASI', async () => {
+test('Sensus Harian uses Gaya B 4 SIRS groups while Rekap Sensus 21 Kolom aggregates into UMUM, ICU, HCU, PICU, PERINATOLOGI, ISOLASI', async () => {
   const { CENSUS_WARD_GROUPS, getCensusSheetLabel } = await import('./rm-types');
   assert.deepEqual(
     CENSUS_WARD_GROUPS.map((g) => g.nama),
-    ['Umum', 'ICU', 'Perinatologi', 'Isolasi']
+    ['Umum', 'Intensif', 'Perinatologi', 'Isolasi']
   );
   const umumGroup = CENSUS_WARD_GROUPS.find((g) => g.id === 'group-umum');
   assert.ok(umumGroup);
@@ -790,6 +791,9 @@ test('Sensus Harian uses Gaya B 4 SIRS groups while Rekap Sensus 21 Kolom aggreg
   assert.equal(getCensusSheetLabel('ranap-usman'), 'Ranap Usman');
   assert.equal(getCensusSheetLabel('ranap-usman-isolasi'), 'Isolasi');
   assert.equal(getCensusSheetLabel('ranap-khadijah-bayi'), 'Perinatologi');
+  assert.equal(getCensusSheetLabel('ranap-icu'), 'ICU');
+  assert.equal(getCensusSheetLabel('ranap-hcu'), 'HCU');
+  assert.equal(getCensusSheetLabel('ranap-picu'), 'PICU');
 
   assert.equal(
     INITIAL_MEDIKA_STATE.wards.some((w) => w.id === 'ranap-usman-isolasi' && w.nama === 'Ranap Usman Isolasi'),
@@ -829,7 +833,7 @@ test('Sensus Harian uses Gaya B 4 SIRS groups while Rekap Sensus 21 Kolom aggreg
   assert.ok(umumRow.hariPerawatan > 0);
   assert.ok(isolasiRow.nonKelas > 0);
 
-  // Official RSUD_WARDS_MASTER TT allocation: UMUM=40, ICU=6, PERINATOLOGI=1, ISOLASI=6 (total 53 TT)
+  // Official RSUD_WARDS_MASTER TT allocation: UMUM=40, ICU=4, HCU=1, PICU=1, PERINATOLOGI=1, ISOLASI=6 (total 53 TT)
   const masterReport = aggregateCensusReport([], [], RSUD_WARDS_MASTER, {
     type: 'bulanan',
     year: 2026,
@@ -841,7 +845,9 @@ test('Sensus Harian uses Gaya B 4 SIRS groups while Rekap Sensus 21 Kolom aggreg
     masterReport.rows.map((r) => ({ nama: r.wardName, tt: r.jumlahTT })),
     [
       { nama: 'UMUM', tt: 40 },
-      { nama: 'ICU', tt: 6 },
+      { nama: 'ICU', tt: 4 },
+      { nama: 'HCU', tt: 1 },
+      { nama: 'PICU', tt: 1 },
       { nama: 'PERINATOLOGI', tt: 1 },
       { nama: 'ISOLASI', tt: 6 },
     ]
@@ -897,7 +903,7 @@ test('INITIAL_MEDIKA_STATE starts clean without dummy patient or transaction dat
   assert.equal(INITIAL_MEDIKA_STATE.censusSheets.length, 0);
   assert.equal(INITIAL_MEDIKA_STATE.expeditionRows.length, 0);
   assert.equal(INITIAL_MEDIKA_STATE.activityLog.length, 0);
-  assert.equal(INITIAL_MEDIKA_STATE.wards.length, 7);
+  assert.equal(INITIAL_MEDIKA_STATE.wards.length, 9);
   assert.equal(INITIAL_MEDIKA_STATE.doctors.length, 8);
   assert.equal(INITIAL_MEDIKA_STATE.staff.length, 1);
   assert.equal(INITIAL_MEDIKA_STATE.staff[0].nama, 'Siti Hindun, S.Tr');
@@ -2064,6 +2070,167 @@ test('summarizeDeceasedRows and getDeceasedNoteKey aggregate Ranap + IGD/Rajal d
   assert.equal(summary.rajalCount, 1);
   assert.equal(summary.totalBiaya, 3950000);
   assert.equal(summary.totalLamaRawat, 1);
+});
+
+test('SIRS 6.3 compliance: RL 5.1 non-Ralan ICD exclusions, same-day LD min-1, and RL 1.3 bed cap with overcapacity', () => {
+  // 1. RL 5.1 Poin 14 non-Ralan exclusions
+  assert.equal(isSirsRl5ExcludedIcd3('O62.0'), true);
+  assert.equal(isSirsRl5ExcludedIcd3('O73.1'), true);
+  assert.equal(isSirsRl5ExcludedIcd3('O81.0'), true);
+  assert.equal(isSirsRl5ExcludedIcd3('O86.0'), true);
+  assert.equal(isSirsRl5ExcludedIcd3('P95'), true);
+  assert.equal(isSirsRl5ExcludedIcd3('O80'), true);
+  assert.equal(isSirsRl5ExcludedIcd3('R50.9'), true);
+  assert.equal(isSirsRl5ExcludedIcd3('J06.9'), false);
+  assert.equal(isSirsRl5ExcludedIcd3('I10'), false);
+
+  // 2. Same-day discharge LD enforces minimum 1 day (RL 3.2 Poin 14)
+  const sameDaySheet = calculateCensusSheetSummary({
+    id: 'sheet-peri-sameday',
+    tanggal: '2026-12-10',
+    ruangId: 'ranap-khadijah-bayi',
+    pasienSebelumnyaL: 1,
+    pasienSebelumnyaP: 1,
+    tempatTidurTersedia: 1,
+    masuk: [],
+    pindahan: [],
+    keluar: [
+      {
+        id: 'k-sd',
+        noRM: '9001',
+        namaPasien: 'BY A',
+        kelas: 'NON_KELAS',
+        jenisKelamin: 'L',
+        umur: 0,
+        pembayaran: 'BPJS',
+        los: 0,
+        diagnosaKeluar: 'P59',
+        caraPulang: 'SEMBUH',
+      },
+    ],
+    dipindahkan: [],
+    meninggalKurang48: [
+      {
+        id: 'm-sd',
+        noRM: '9002',
+        namaPasien: 'BY B',
+        kelas: 'NON_KELAS',
+        jenisKelamin: 'P',
+        umur: 0,
+        pembayaran: 'BPJS',
+        los: 0,
+        diagnosaKeluar: 'P21',
+      },
+    ],
+    meninggalLebih48: [],
+  });
+  assert.equal(sameDaySheet.keluarTotals.totalLos, 1);
+  assert.equal(sameDaySheet.recap.totalLos, 2);
+
+  // 3. RL 1.3 bed cap (terisi <= kapasitasTT) with overcapacity tracking
+  const occ = calculateWardOccupancySnapshot(
+    [
+      {
+        id: 'sheet-peri-over',
+        tanggal: '2026-12-10',
+        ruangId: 'ranap-khadijah-bayi',
+        pasienSebelumnyaL: 2,
+        pasienSebelumnyaP: 1,
+        tempatTidurTersedia: 1,
+        masuk: [],
+        pindahan: [],
+        keluar: [],
+        dipindahkan: [],
+        meninggalKurang48: [],
+        meninggalLebih48: [],
+      },
+    ],
+    [{ id: 'ranap-khadijah-bayi', nama: 'Ruang Perinatologi', kelas: 'Perinatologi', jumlahTT: 1 }],
+    '2026-12-10'
+  );
+  assert.equal(occ[0].kapasitasTT, 1);
+  assert.equal(occ[0].terisi, 1);
+  assert.equal(occ[0].terisiAktual, 3);
+  assert.equal(occ[0].overcapacity, 2);
+  assert.equal(occ[0].kosong, 0);
+  assert.equal(occ[0].occupancyPct, 100);
+});
+
+test('HP +1 anti-double-count per bed: tgl 1->3 = 3 HP when bed stays empty, but 1 bed 2 patients on turnover = no double count & BOR <= 100%', () => {
+  const wards = [{ id: 'ranap-icu', nama: 'ICU', kelas: 'ICU · Non Kelas', jumlahTT: 1 }];
+
+  // Case A: Pasien A masuk tgl 1, pulang tgl 3, bed K-ICU-1 tidak dipakai pasien lain di tgl 3 -> 3 HP
+  const sheetsNoTurnover = [
+    {
+      id: 's1',
+      tanggal: '2026-11-01',
+      ruangId: 'ranap-icu',
+      pasienSebelumnyaL: 0,
+      pasienSebelumnyaP: 0,
+      tempatTidurTersedia: 1,
+      masuk: [{ id: 'mA', noRM: '01', namaPasien: 'A', kelas: 'NON_KELAS' as const, jenisKelamin: 'L' as const, umur: 50, simrsNoRawat: 'R1', simrsKdKamar: 'K-ICU-1', simrsTglMasuk: '2026-11-01', simrsSynced: true }],
+      keluar: [],
+      pindahan: [],
+      dipindahkan: [],
+      meninggalKurang48: [],
+      meninggalLebih48: [],
+    },
+    {
+      id: 's2',
+      tanggal: '2026-11-02',
+      ruangId: 'ranap-icu',
+      pasienSebelumnyaL: 1,
+      pasienSebelumnyaP: 0,
+      tempatTidurTersedia: 1,
+      masuk: [],
+      keluar: [],
+      pindahan: [],
+      dipindahkan: [],
+      meninggalKurang48: [],
+      meninggalLebih48: [],
+    },
+    {
+      id: 's3',
+      tanggal: '2026-11-03',
+      ruangId: 'ranap-icu',
+      pasienSebelumnyaL: 1,
+      pasienSebelumnyaP: 0,
+      tempatTidurTersedia: 1,
+      masuk: [],
+      keluar: [{ id: 'kA', noRM: '01', namaPasien: 'A', kelas: 'NON_KELAS' as const, jenisKelamin: 'L' as const, umur: 50, pembayaran: 'BPJS' as const, los: 2, diagnosaKeluar: 'I10', caraPulang: 'SEMBUH' as const, simrsNoRawat: 'R1', simrsKdKamar: 'K-ICU-1', simrsTglMasuk: '2026-11-01', simrsSynced: true }],
+      pindahan: [],
+      dipindahkan: [],
+      meninggalKurang48: [],
+      meninggalLebih48: [],
+    },
+  ];
+  const repNoTurn = aggregateCensusReport([], sheetsNoTurnover, wards, {
+    type: 'bulanan',
+    year: 2026,
+    month: 11,
+    quarter: 4,
+    semester: 2,
+  });
+  assert.equal(repNoTurn.totals.hariPerawatan, 3); // Tgl 1 (1) + Tgl 2 (1) + Tgl 3 (+1 bed kosong) = 3 HP
+
+  // Case B: Pasien A pulang tgl 3 di K-ICU-1, Pasien B langsung masuk K-ICU-1 di tgl 3 -> Tgl 3 tetap 1 HP (zero double count!)
+  const sheetsWithTurnover = [
+    sheetsNoTurnover[0],
+    sheetsNoTurnover[1],
+    {
+      ...sheetsNoTurnover[2],
+      masuk: [{ id: 'mB', noRM: '02', namaPasien: 'B', kelas: 'NON_KELAS' as const, jenisKelamin: 'P' as const, umur: 45, simrsNoRawat: 'R2', simrsKdKamar: 'K-ICU-1', simrsTglMasuk: '2026-11-03', simrsSynced: true }],
+    },
+  ];
+  const repTurn = aggregateCensusReport([], sheetsWithTurnover, wards, {
+    type: 'bulanan',
+    year: 2026,
+    month: 11,
+    quarter: 4,
+    semester: 2,
+  });
+  assert.equal(repTurn.totals.hariPerawatan, 3); // Tgl 1 (A=1) + Tgl 2 (A=1) + Tgl 3 (B=1, A tidak double count) = 3 HP
+  assert.ok(repTurn.indicators.bor <= 100);
 });
 
 

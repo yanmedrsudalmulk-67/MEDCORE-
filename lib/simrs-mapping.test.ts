@@ -98,17 +98,18 @@ test('mapSimrsBangsalToSheetId routes validated RSUD Al-Mulk rooms and ignores l
   assert.equal(mapSimrsBangsalToSheetId('B0120', 'PERINATALOGI II', 0), 'ranap-khadijah-bayi');
   assert.equal(mapSimrsBangsalToSheetId('B0020', 'INKUBATOR', 0), 'ranap-khadijah-bayi');
 
-  // Usman regular 1..5, 7..11 -> ranap-usman; USMAN 6 (HCU) -> ranap-icu; Isolasi 12..17 -> ranap-usman-isolasi
-  assert.equal(mapSimrsBangsalToSheetId('B0103', 'USMAN 6 (HCU)', 50), 'ranap-icu');
+  // Usman regular 1..5, 7..11 -> ranap-usman; USMAN 6 (HCU) -> ranap-hcu; Isolasi 12..17 -> ranap-usman-isolasi
+  assert.equal(mapSimrsBangsalToSheetId('B0103', 'USMAN 6 (HCU)', 50), 'ranap-hcu');
   assert.equal(mapSimrsBangsalToSheetId('B0108', 'USMAN 11', 42), 'ranap-usman');
   assert.equal(mapSimrsBangsalToSheetId('B0109', 'USMAN 12 (ISOLASI)', 42), 'ranap-usman-isolasi');
   assert.equal(mapSimrsBangsalToSheetId('B0013', 'USMAN BIN AFFAN (ISOLASI)', 42), 'ranap-usman-isolasi');
 
-  // ICU / PICU / HCU / Khalid I
+  // ICU / HCU / PICU / Khalid I (SIRS 6.3 RL 3.2 split)
   assert.equal(mapSimrsBangsalToSheetId('B0067', 'ICU', 60), 'ranap-icu');
   assert.equal(mapSimrsBangsalToSheetId('B0092', 'ICU Dengan Ventilator', 60), 'ranap-icu');
   assert.equal(mapSimrsBangsalToSheetId('B0043', 'KHALID BIN WALID I (ICU)', 60), 'ranap-icu');
-  assert.equal(mapSimrsBangsalToSheetId('B0094', 'PICU Dengan Ventilator', 2), 'ranap-icu');
+  assert.equal(mapSimrsBangsalToSheetId('B0095', 'HCU Tanpa Ventilator', 60), 'ranap-hcu');
+  assert.equal(mapSimrsBangsalToSheetId('B0094', 'PICU Dengan Ventilator', 2), 'ranap-picu');
 
   // Legacy unused wards & non-inpatient units
   assert.equal(mapSimrsBangsalToSheetId('B0001', 'HAFSAH', 30), null);

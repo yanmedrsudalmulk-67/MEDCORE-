@@ -10,7 +10,7 @@ import {
   type WardMaster,
 } from './rm-types';
 import {
-  calculateDaysBetween,
+  calculateLOS,
   syncSheetToDailyCensusEntry,
 } from './rm-calculations';
 import { INITIAL_MEDIKA_STATE } from './rm-seed';
@@ -411,7 +411,7 @@ export function reconcileSimrsJuknisLos(
         k.simrsFirstMasukTgl ||
         (k.simrsNoRawat ? firstMasukByRawat.get(k.simrsNoRawat) : undefined) ||
         baseMasuk;
-      const expectedLos = calculateDaysBetween(firstMasuk, s.tanggal);
+      const expectedLos = calculateLOS(firstMasuk, s.tanggal);
       if (k.los === expectedLos && k.simrsFirstMasukTgl === firstMasuk) {
         return k;
       }
@@ -428,7 +428,7 @@ export function reconcileSimrsJuknisLos(
           m.simrsFirstMasukTgl ||
           (m.simrsNoRawat ? firstMasukByRawat.get(m.simrsNoRawat) : undefined) ||
           baseMasuk;
-        const expectedLos = calculateDaysBetween(firstMasuk, s.tanggal);
+        const expectedLos = calculateLOS(firstMasuk, s.tanggal);
         if (m.los === expectedLos && m.simrsFirstMasukTgl === firstMasuk) {
           return m;
         }
@@ -469,34 +469,77 @@ export function reconcileSimrsJuknisLos(
   };
 }
 
+function ensureIntensiveSplitWards(state: MedikaStoreState): MedikaStoreState {
+  const hasHcu = state.wards.some((w) => w.id === 'ranap-hcu');
+  const hasPicu = state.wards.some((w) => w.id === 'ranap-picu');
+  if (hasHcu && hasPicu) return state;
+
+  const icuIdx = state.wards.findIndex((w) => w.id === 'ranap-icu');
+  if (icuIdx < 0) return state;
+
+  const nextWards: WardMaster[] = [];
+  for (const w of state.wards) {
+    if (w.id === 'ranap-icu') {
+      nextWards.push({
+        ...w,
+        kelas: 'ICU · Non Kelas',
+        jumlahTT: w.jumlahTT === 6 ? 4 : w.jumlahTT,
+      });
+      if (!hasHcu) {
+        nextWards.push({
+          id: 'ranap-hcu',
+          nama: 'HCU',
+          kelas: 'HCU · Non Kelas',
+          jumlahTT: 1,
+        });
+      }
+      if (!hasPicu) {
+        nextWards.push({
+          id: 'ranap-picu',
+          nama: 'PICU',
+          kelas: 'PICU · Non Kelas',
+          jumlahTT: 1,
+        });
+      }
+    } else {
+      nextWards.push(w);
+    }
+  }
+  return { ...state, wards: nextWards };
+}
+
 function migrateLegacyMasters(state: MedikaStoreState): MedikaStoreState {
   const hasLegacyWards = state.wards.some((w) => w.id in LEGACY_WARD_REMAP);
   const hasLegacyDoctors = state.doctors.some((d) => d.id in LEGACY_DOCTOR_REMAP);
 
   if (!hasLegacyWards && !hasLegacyDoctors) {
     return reconcileSimrsJuknisLos(
-      consolidateAisyahCensusData(ensureUsmanIsolasiWard(state))
+      ensureIntensiveSplitWards(
+        consolidateAisyahCensusData(ensureUsmanIsolasiWard(state))
+      )
     );
   }
 
   return reconcileSimrsJuknisLos(
-    consolidateAisyahCensusData(
-      ensureUsmanIsolasiWard({
-        ...state,
-        wards: hasLegacyWards ? INITIAL_MEDIKA_STATE.wards : state.wards,
-        doctors: hasLegacyDoctors ? INITIAL_MEDIKA_STATE.doctors : state.doctors,
-        records: state.records.map((rec) => ({
-          ...rec,
-          ruangId: LEGACY_WARD_REMAP[rec.ruangId] ?? rec.ruangId,
-          dpjpId: LEGACY_DOCTOR_REMAP[rec.dpjpId] ?? rec.dpjpId,
-        })),
-        census: hasLegacyWards
-          ? INITIAL_MEDIKA_STATE.census
-          : state.census.map((c) => ({
-              ...c,
-              ruangId: LEGACY_WARD_REMAP[c.ruangId] ?? c.ruangId,
-            })),
-      })
+    ensureIntensiveSplitWards(
+      consolidateAisyahCensusData(
+        ensureUsmanIsolasiWard({
+          ...state,
+          wards: hasLegacyWards ? INITIAL_MEDIKA_STATE.wards : state.wards,
+          doctors: hasLegacyDoctors ? INITIAL_MEDIKA_STATE.doctors : state.doctors,
+          records: state.records.map((rec) => ({
+            ...rec,
+            ruangId: LEGACY_WARD_REMAP[rec.ruangId] ?? rec.ruangId,
+            dpjpId: LEGACY_DOCTOR_REMAP[rec.dpjpId] ?? rec.dpjpId,
+          })),
+          census: hasLegacyWards
+            ? INITIAL_MEDIKA_STATE.census
+            : state.census.map((c) => ({
+                ...c,
+                ruangId: LEGACY_WARD_REMAP[c.ruangId] ?? c.ruangId,
+              })),
+        })
+      )
     )
   );
 }

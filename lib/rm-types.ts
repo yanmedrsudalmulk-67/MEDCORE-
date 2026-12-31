@@ -222,8 +222,12 @@ export const CENSUS_WARD_GROUPS: CensusWardGroup[] = [
   },
   {
     id: 'group-icu',
-    nama: 'ICU',
-    sheets: [{ id: 'ranap-icu', label: 'ICU', defaultTT: 6 }],
+    nama: 'Intensif',
+    sheets: [
+      { id: 'ranap-icu', label: 'ICU', defaultTT: 4 },
+      { id: 'ranap-hcu', label: 'HCU', defaultTT: 1 },
+      { id: 'ranap-picu', label: 'PICU', defaultTT: 1 },
+    ],
   },
   {
     id: 'group-perinatologi',
@@ -513,8 +517,20 @@ export const CENSUS_REPORT_SIRS_GROUPS: ReadonlyArray<{
   {
     id: 'sirs-icu',
     nama: 'ICU',
-    kelas: 'ICU, HCU & PICU · Non Kelas',
+    kelas: 'ICU · Non Kelas',
     wardIds: ['ranap-icu'],
+  },
+  {
+    id: 'sirs-hcu',
+    nama: 'HCU',
+    kelas: 'HCU · Non Kelas',
+    wardIds: ['ranap-hcu'],
+  },
+  {
+    id: 'sirs-picu',
+    nama: 'PICU',
+    kelas: 'PICU · Non Kelas',
+    wardIds: ['ranap-picu'],
   },
   {
     id: 'sirs-perinatologi',
@@ -563,6 +579,24 @@ export const REPORTING_WARD_GROUPS: Record<
     nama: 'Ranap Usman',
     kelas: 'Kelas I–II, HCU & Isolasi',
     childIds: ['ranap-usman', 'ranap-usman-isolasi'],
+  },
+  'ranap-icu': {
+    id: 'ranap-icu',
+    nama: 'ICU',
+    kelas: 'ICU, HCU & PICU · Non Kelas',
+    childIds: ['ranap-icu', 'ranap-hcu', 'ranap-picu'],
+  },
+  'ranap-hcu': {
+    id: 'ranap-icu',
+    nama: 'ICU',
+    kelas: 'ICU, HCU & PICU · Non Kelas',
+    childIds: ['ranap-icu', 'ranap-hcu', 'ranap-picu'],
+  },
+  'ranap-picu': {
+    id: 'ranap-icu',
+    nama: 'ICU',
+    kelas: 'ICU, HCU & PICU · Non Kelas',
+    childIds: ['ranap-icu', 'ranap-hcu', 'ranap-picu'],
   },
 };
 
@@ -1048,6 +1082,9 @@ export interface TopDiseaseRow {
   persentase: number;
   baruLakiLaki?: number;
   baruPerempuan?: number;
+  matiLakiLaki?: number;
+  matiPerempuan?: number;
+  matiTotal?: number;
 }
 
 export interface TopDiseasesCategorySummary {

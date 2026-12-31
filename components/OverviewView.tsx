@@ -1912,8 +1912,16 @@ export default function OverviewView({
               return (
                 <div key={row.wardId} className="space-y-1">
                   <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="font-semibold text-black truncate">
-                      {row.nama}
+                    <span className="inline-flex items-center gap-1.5 font-semibold text-black truncate">
+                      <span className="truncate">{row.nama}</span>
+                      {(row.overcapacity ?? 0) > 0 && (
+                        <span
+                          title={`Pasien aktif aktual ${row.terisiAktual ?? row.terisi} pada kapasitas ${row.kapasitasTT} TT (dibatasi ${row.terisi}/${row.kapasitasTT} TT sesuai SIRS RL 1.3)`}
+                          className="shrink-0 rounded-full bg-[#FEE2E2] px-1.5 py-0.5 font-mono text-[9.5px] font-bold text-[#B91C1C]"
+                        >
+                          Overcapacity +{row.overcapacity}
+                        </span>
+                      )}
                     </span>
                     <span className="font-mono text-[11px] text-[#4A5472] tabular-nums shrink-0">
                       <strong className="text-black">{row.terisi}</strong>/

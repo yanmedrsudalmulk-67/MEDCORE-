@@ -150,14 +150,13 @@ const USMAN_ISOLASI_CODES = new Set([
   'B0114',
   'B0013',
 ]);
+const ICU_ONLY_CODES = new Set(['B0067', 'B0092', 'B0093', 'B0043']);
+const HCU_CODES = new Set(['B0095', 'B0103']); // HCU Tanpa Ventilator & USMAN 6 (HCU)
+const PICU_CODES = new Set(['B0094']); // PICU Dengan Ventilator
 const ICU_CODES = new Set([
-  'B0067',
-  'B0092',
-  'B0093',
-  'B0043',
-  'B0095',
-  'B0094',
-  'B0103', // USMAN 6 (HCU) -> routed to ICU group (ICU + HCU + PICU = 6 TT)
+  ...ICU_ONLY_CODES,
+  ...HCU_CODES,
+  ...PICU_CODES,
 ]);
 
 export const TRACKED_INPATIENT_BANGSAL_CODES: string[] = [
@@ -212,14 +211,25 @@ export function mapSimrsBangsalToSheetId(
     return 'ranap-khadijah-bayi';
   }
   if (
-    ICU_CODES.has(kd) ||
+    HCU_CODES.has(kd) ||
+    nm === 'HCU TANPA VENTILATOR' ||
+    /^USMAN\s+6\s*\(HCU\)$/.test(nm)
+  ) {
+    return 'ranap-hcu';
+  }
+  if (
+    PICU_CODES.has(kd) ||
+    nm === 'PICU DENGAN VENTILATOR' ||
+    /\bPICU\b/.test(nm)
+  ) {
+    return 'ranap-picu';
+  }
+  if (
+    ICU_ONLY_CODES.has(kd) ||
     nm === 'ICU' ||
     nm === 'ICU DENGAN VENTILATOR' ||
     nm === 'ICU TANPA VENTILATOR' ||
-    nm === 'KHALID BIN WALID I (ICU)' ||
-    nm === 'HCU TANPA VENTILATOR' ||
-    nm === 'PICU DENGAN VENTILATOR' ||
-    /^USMAN\s+6\s*\(HCU\)$/.test(nm)
+    nm === 'KHALID BIN WALID I (ICU)'
   ) {
     return 'ranap-icu';
   }
@@ -485,7 +495,9 @@ export function mapSimrsKelasToCensusClass(
   if (
     sheetId === 'ranap-usman-isolasi' ||
     sheetId === 'ranap-khadijah-bayi' ||
-    sheetId === 'ranap-icu'
+    sheetId === 'ranap-icu' ||
+    sheetId === 'ranap-hcu' ||
+    sheetId === 'ranap-picu'
   ) {
     return 'NON_KELAS';
   }

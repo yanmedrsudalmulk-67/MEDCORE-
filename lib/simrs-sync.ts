@@ -48,6 +48,7 @@ import {
   buildRl31RowFromAccumulators,
   buildSmfRowFromAccumulators,
   calculateDaysBetween,
+  calculateLOS,
   computeRl31AverageRow,
   finalizeSmfReportTotals,
   finalizeTopDiseaseBucket,
@@ -438,8 +439,8 @@ function buildDailySheetsFromRows(
         };
         sheet.dipindahkan.push(dipRow);
       } else if (outcome.section === 'meninggalKurang48') {
-        // Juknis SIRS Rev. 6 RL 3.2 no. 14: Lama Dirawat pasien meninggal juga dihitung (tgl keluar - tgl masuk)
-        const los = calculateDaysBetween(firstMasukTgl, keluarTgl);
+        // Juknis SIRS Rev. 6.3 RL 3.2 no. 14: Lama Dirawat pasien meninggal (min. 1 hari bila masuk & keluar hari sama)
+        const los = calculateLOS(firstMasukTgl, keluarTgl);
         const mkRow: CensusMeninggalPatientRow = {
           ...baseRow,
           id: `${baseRow.id}-mk48`,
@@ -450,7 +451,7 @@ function buildDailySheetsFromRows(
         };
         sheet.meninggalKurang48.push(mkRow);
       } else if (outcome.section === 'meninggalLebih48') {
-        const los = calculateDaysBetween(firstMasukTgl, keluarTgl);
+        const los = calculateLOS(firstMasukTgl, keluarTgl);
         const mlRow: CensusMeninggalPatientRow = {
           ...baseRow,
           id: `${baseRow.id}-ml48`,
@@ -461,10 +462,10 @@ function buildDailySheetsFromRows(
         };
         sheet.meninggalLebih48.push(mlRow);
       } else if (outcome.section === 'keluar' || (outcome.section === null && isValidSqlDate(keluarTgl))) {
-        // Juknis SIRS Rev. 6 RL 3.2 no. 14: Lama Dirawat = tanggal keluar - tanggal masuk (tanpa +1 hari billing).
+        // Juknis SIRS Rev. 6.3 RL 3.2 no. 14: Lama Dirawat = tanggal keluar - tanggal masuk (min. 1 hari bila hari sama).
         // If SIMRS has a valid tgl_keluar while stts_pulang is still '-', emit into keluar with empty caraPulang
         // so sisa(t) === awal(t+1) invariant never loses patients between consecutive days.
-        const los = calculateDaysBetween(firstMasukTgl, keluarTgl);
+        const los = calculateLOS(firstMasukTgl, keluarTgl);
         const kelRow: CensusKeluarPatientRow = {
           ...baseRow,
           id: `${baseRow.id}-klr`,
@@ -640,7 +641,10 @@ export function buildLiveBedOccupancyFromSimrsRows(
   const consolidatedWards = consolidateWardsForReporting(wards);
   const rows: WardOccupancyRow[] = consolidatedWards.map((ward) => {
     const kapasitasTT = Math.max(0, ward.jumlahTT);
-    const terisi = occupiedByWard.get(ward.id) ?? 0;
+    const terisiAktual = occupiedByWard.get(ward.id) ?? 0;
+    // Juknis SIRS Rev. 6.3 RL 1.3 hal. 15: keterpakaian TT tidak melebihi jumlah TT tersedia
+    const terisi = Math.min(kapasitasTT, terisiAktual);
+    const overcapacity = Math.max(0, terisiAktual - kapasitasTT);
     const kosong = Math.max(0, kapasitasTT - terisi);
     const occupancyPct =
       kapasitasTT > 0
@@ -652,6 +656,8 @@ export function buildLiveBedOccupancyFromSimrsRows(
       kelas: ward.kelas,
       kapasitasTT,
       terisi,
+      terisiAktual,
+      overcapacity,
       kosong,
       occupancyPct,
       tanggalData: refDate,
@@ -965,7 +971,7 @@ export async function pullVisitReportsFromSimrs(
        p.jk,
        kab.nm_kab,
        p.alamat,
-       COUNT(*) AS cnt
+       COUNT(DISTINCT CONCAT(rp.no_rkm_medis, '|', rp.tgl_registrasi)) AS cnt
      FROM reg_periksa rp
      JOIN pasien p ON p.no_rkm_medis = rp.no_rkm_medis
      LEFT JOIN kabupaten kab ON kab.kd_kab = p.kd_kab
@@ -1580,6 +1586,7 @@ interface RawTopDiseaseRanapPatientRow extends RowDataPacket {
   sttsumur: string | null;
   stts_daftar: string | null;
   tgl_keluar: string | null;
+  stts_pulang: string | null;
   kd_bangsal: string | null;
   nm_bangsal: string | null;
 }
@@ -1611,6 +1618,7 @@ export async function pullTopDiseasesFromSimrs(
            rp.sttsumur,
            rp.stts_daftar,
            ki.tgl_keluar,
+           ki.stts_pulang,
            k.kd_bangsal,
            b.nm_bangsal
          FROM diagnosa_pasien dp
@@ -1650,10 +1658,13 @@ export async function pullTopDiseasesFromSimrs(
          LEFT JOIN penyakit pen ON pen.kd_penyakit = dp.kd_penyakit
          WHERE dp.prioritas = 1
            AND dp.status = 'Ralan'
+           AND rp.stts != 'Batal'
            AND rp.tgl_registrasi BETWEEN ? AND ?
            AND TRIM(dp.kd_penyakit) NOT IN ('', '-')
            AND LEFT(UPPER(TRIM(dp.kd_penyakit)), 1) NOT IN ('R', 'V', 'W', 'X', 'Y', 'Z')
-           AND LEFT(UPPER(TRIM(dp.kd_penyakit)), 3) NOT IN ('O80', 'O82')
+           AND LEFT(UPPER(TRIM(dp.kd_penyakit)), 3) NOT IN ('O80', 'O81', 'O82', 'O83', 'O84', 'P95')
+           AND NOT (LEFT(UPPER(TRIM(dp.kd_penyakit)), 3) BETWEEN 'O60' AND 'O75')
+           AND NOT (LEFT(UPPER(TRIM(dp.kd_penyakit)), 3) BETWEEN 'O85' AND 'O92')
          GROUP BY LEFT(UPPER(TRIM(dp.kd_penyakit)), 3)`,
         [startDate, endDate]
       )
@@ -1685,6 +1696,8 @@ export async function pullTopDiseasesFromSimrs(
              OR LOWER(TRIM(ki.stts_pulang)) LIKE '%mati%'
            )
            AND TRIM(dp.kd_penyakit) NOT IN ('', '-')
+           AND LEFT(UPPER(TRIM(dp.kd_penyakit)), 1) NOT IN ('R', 'V', 'W', 'X', 'Y', 'Z')
+           AND LEFT(UPPER(TRIM(dp.kd_penyakit)), 3) NOT IN ('O80', 'O82')
          GROUP BY LEFT(UPPER(TRIM(dp.kd_penyakit)), 3)
          ORDER BY total_kasus DESC, kd_penyakit ASC`,
         [startDate, endDate]
@@ -1709,11 +1722,18 @@ export async function pullTopDiseasesFromSimrs(
     if (isSirsRlExcludedIcd3(kode)) continue;
 
     const nama = String(r.nm_penyakit ?? '').trim() || kode;
+    const sttsPulangLower = String(r.stts_pulang ?? '').trim().toLowerCase();
+    const isDeceased =
+      sttsPulangLower === 'meninggal' ||
+      sttsPulangLower === '+' ||
+      sttsPulangLower.includes('meninggal') ||
+      sttsPulangLower.includes('mati');
     const entryParams = {
       kodeIcd10: kode,
       namaPenyakit: nama,
       isFemale: String(r.jk ?? '').trim().toUpperCase() === 'P',
       isNewCase: String(r.status_penyakit ?? '').trim() === 'Baru',
+      isDeceased,
     };
     accumulateTopDiseaseEntry(ranapAllBucket, entryParams);
 

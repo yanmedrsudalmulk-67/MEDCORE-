@@ -288,6 +288,9 @@ export default function TopDiseasesView({
     let perempuan = 0;
     let kasusBaru = 0;
     let kasusLama = 0;
+    let matiLakiLaki = 0;
+    let matiPerempuan = 0;
+    let matiTotal = 0;
     let topTenCases = 0;
     for (const r of rows) {
       baruLakiLaki += r.baruLakiLaki ?? 0;
@@ -296,6 +299,9 @@ export default function TopDiseasesView({
       perempuan += r.perempuan;
       kasusBaru += r.kasusBaru;
       kasusLama += r.kasusLama;
+      matiLakiLaki += r.matiLakiLaki ?? 0;
+      matiPerempuan += r.matiPerempuan ?? 0;
+      matiTotal += r.matiTotal ?? 0;
       topTenCases += r.totalKasus;
     }
     const primaryTopTenTotal =
@@ -307,6 +313,9 @@ export default function TopDiseasesView({
       perempuan,
       kasusBaru,
       kasusLama,
+      matiLakiLaki,
+      matiPerempuan,
+      matiTotal,
       topTenCases,
       primaryTopTenTotal,
       allCategoryCases: activeTotalCases,
@@ -546,7 +555,9 @@ export default function TopDiseasesView({
           <div className="w-full overflow-x-auto rounded-xl border border-[#CBD5E1]">
             <table
               className={`w-full table-fixed border-collapse text-xs sm:text-[13px] ${
-                isRl5View ? 'min-w-[980px]' : 'min-w-[860px]'
+                isRl5View || activeCategory === 'ranap'
+                  ? 'min-w-[980px]'
+                  : 'min-w-[780px]'
               }`}
             >
               <colgroup>
@@ -562,13 +573,20 @@ export default function TopDiseasesView({
                     <col className="w-[96px]" />
                     <col className="w-[118px]" />
                   </>
+                ) : activeCategory === 'ranap' ? (
+                  <>
+                    <col className="w-[68px]" />
+                    <col className="w-[68px]" />
+                    <col className="w-[88px]" />
+                    <col className="w-[68px]" />
+                    <col className="w-[68px]" />
+                    <col className="w-[88px]" />
+                  </>
                 ) : (
                   <>
-                    <col className="w-[56px]" />
-                    <col className="w-[56px]" />
-                    <col className="w-[62px]" />
-                    <col className="w-[62px]" />
-                    <col className="w-[82px]" />
+                    <col className="w-[90px]" />
+                    <col className="w-[90px]" />
+                    <col className="w-[112px]" />
                   </>
                 )}
                 <col className="w-[152px]" />
@@ -605,22 +623,37 @@ export default function TopDiseasesView({
                         Total Kunjungan
                       </th>
                     </>
+                  ) : activeCategory === 'ranap' ? (
+                    <>
+                      <th className="border-r border-white/25 px-2 py-3 text-center font-bold">
+                        Hidup &amp; Mati L
+                      </th>
+                      <th className="border-r border-white/25 px-2 py-3 text-center font-bold">
+                        Hidup &amp; Mati P
+                      </th>
+                      <th className="border-r border-white/25 px-2 py-3 text-center font-bold">
+                        Total Hidup &amp; Mati
+                      </th>
+                      <th className="border-r border-white/25 px-2 py-3 text-center font-bold">
+                        Keluar Mati L
+                      </th>
+                      <th className="border-r border-white/25 px-2 py-3 text-center font-bold">
+                        Keluar Mati P
+                      </th>
+                      <th className="border-r border-white/25 px-2 py-3 text-center font-bold">
+                        Total Keluar Mati
+                      </th>
+                    </>
                   ) : (
                     <>
                       <th className="border-r border-white/25 px-2 py-3 text-center font-bold">
-                        L
+                        Keluar Mati L
                       </th>
                       <th className="border-r border-white/25 px-2 py-3 text-center font-bold">
-                        P
-                      </th>
-                      <th className="border-r border-white/25 px-2 py-3 text-center font-bold">
-                        Baru
-                      </th>
-                      <th className="border-r border-white/25 px-2 py-3 text-center font-bold">
-                        Lama
+                        Keluar Mati P
                       </th>
                       <th className="border-r border-white/25 px-2.5 py-3 text-center font-bold">
-                        Total
+                        Total Keluar Mati
                       </th>
                     </>
                   )}
@@ -694,6 +727,27 @@ export default function TopDiseasesView({
                             {row.totalKasus.toLocaleString('id-ID')}
                           </td>
                         </>
+                      ) : activeCategory === 'ranap' ? (
+                        <>
+                          <td className="border-r border-[#CBD5E1] px-2 py-3 text-center tabular-nums text-black">
+                            {row.lakiLaki.toLocaleString('id-ID')}
+                          </td>
+                          <td className="border-r border-[#CBD5E1] px-2 py-3 text-center tabular-nums text-black">
+                            {row.perempuan.toLocaleString('id-ID')}
+                          </td>
+                          <td className="border-r border-[#CBD5E1] px-2 py-3 text-center tabular-nums font-extrabold text-[#02499C]">
+                            {row.totalKasus.toLocaleString('id-ID')}
+                          </td>
+                          <td className="border-r border-[#CBD5E1] px-2 py-3 text-center tabular-nums text-black">
+                            {(row.matiLakiLaki ?? 0).toLocaleString('id-ID')}
+                          </td>
+                          <td className="border-r border-[#CBD5E1] px-2 py-3 text-center tabular-nums text-black">
+                            {(row.matiPerempuan ?? 0).toLocaleString('id-ID')}
+                          </td>
+                          <td className="border-r border-[#CBD5E1] px-2.5 py-3 text-center tabular-nums font-bold text-[#DC2626]">
+                            {(row.matiTotal ?? 0).toLocaleString('id-ID')}
+                          </td>
+                        </>
                       ) : (
                         <>
                           <td className="border-r border-[#CBD5E1] px-2 py-3 text-center tabular-nums text-black">
@@ -702,13 +756,7 @@ export default function TopDiseasesView({
                           <td className="border-r border-[#CBD5E1] px-2 py-3 text-center tabular-nums text-black">
                             {row.perempuan.toLocaleString('id-ID')}
                           </td>
-                          <td className="border-r border-[#CBD5E1] px-2 py-3 text-center tabular-nums text-[#02499C] font-semibold">
-                            {row.kasusBaru.toLocaleString('id-ID')}
-                          </td>
-                          <td className="border-r border-[#CBD5E1] px-2 py-3 text-center tabular-nums text-[#5C647D]">
-                            {row.kasusLama.toLocaleString('id-ID')}
-                          </td>
-                          <td className="border-r border-[#CBD5E1] px-2.5 py-3 text-center tabular-nums font-extrabold text-black">
+                          <td className="border-r border-[#CBD5E1] px-2.5 py-3 text-center tabular-nums font-extrabold text-[#DC2626]">
                             {row.totalKasus.toLocaleString('id-ID')}
                           </td>
                         </>
@@ -762,7 +810,7 @@ export default function TopDiseasesView({
                         {totals.topTenCases.toLocaleString('id-ID')}
                       </td>
                     </>
-                  ) : (
+                  ) : activeCategory === 'ranap' ? (
                     <>
                       <td className="border-r border-[#CBD5E1] px-2 py-3 text-center tabular-nums">
                         {totals.lakiLaki.toLocaleString('id-ID')}
@@ -771,12 +819,27 @@ export default function TopDiseasesView({
                         {totals.perempuan.toLocaleString('id-ID')}
                       </td>
                       <td className="border-r border-[#CBD5E1] px-2 py-3 text-center tabular-nums text-[#02499C]">
-                        {totals.kasusBaru.toLocaleString('id-ID')}
+                        {totals.topTenCases.toLocaleString('id-ID')}
                       </td>
                       <td className="border-r border-[#CBD5E1] px-2 py-3 text-center tabular-nums">
-                        {totals.kasusLama.toLocaleString('id-ID')}
+                        {totals.matiLakiLaki.toLocaleString('id-ID')}
                       </td>
-                      <td className="border-r border-[#CBD5E1] px-2.5 py-3 text-center tabular-nums text-black">
+                      <td className="border-r border-[#CBD5E1] px-2 py-3 text-center tabular-nums">
+                        {totals.matiPerempuan.toLocaleString('id-ID')}
+                      </td>
+                      <td className="border-r border-[#CBD5E1] px-2.5 py-3 text-center tabular-nums text-[#DC2626]">
+                        {totals.matiTotal.toLocaleString('id-ID')}
+                      </td>
+                    </>
+                  ) : (
+                    <>
+                      <td className="border-r border-[#CBD5E1] px-2 py-3 text-center tabular-nums">
+                        {totals.lakiLaki.toLocaleString('id-ID')}
+                      </td>
+                      <td className="border-r border-[#CBD5E1] px-2 py-3 text-center tabular-nums">
+                        {totals.perempuan.toLocaleString('id-ID')}
+                      </td>
+                      <td className="border-r border-[#CBD5E1] px-2.5 py-3 text-center tabular-nums text-[#DC2626]">
                         {totals.topTenCases.toLocaleString('id-ID')}
                       </td>
                     </>
