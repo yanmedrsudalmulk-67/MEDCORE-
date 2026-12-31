@@ -95,9 +95,7 @@ export const RSUD_WARDS_MASTER: WardMaster[] = [
   { id: 'ranap-usman-isolasi', nama: 'Ranap Usman Isolasi', kelas: 'Isolasi · Non Kelas', jumlahTT: 6 },
   { id: 'ranap-khadijah-dewasa', nama: 'Ranap Khadijah', kelas: 'Kelas I–III', jumlahTT: 4 },
   { id: 'ranap-khadijah-bayi', nama: 'Ruang Perinatologi', kelas: 'Perinatologi · Non Kelas', jumlahTT: 1 },
-  { id: 'ranap-icu', nama: 'ICU', kelas: 'ICU · Non Kelas', jumlahTT: 4 },
-  { id: 'ranap-hcu', nama: 'HCU', kelas: 'HCU · Non Kelas', jumlahTT: 1 },
-  { id: 'ranap-picu', nama: 'PICU', kelas: 'PICU · Non Kelas', jumlahTT: 1 },
+  { id: 'ranap-icu', nama: 'ICU', kelas: 'ICU, PICU & HCU · Non Kelas', jumlahTT: 6 },
 ];
 
 export const RSUD_DOCTORS_MASTER: DoctorMaster[] = [

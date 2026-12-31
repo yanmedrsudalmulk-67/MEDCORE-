@@ -768,11 +768,11 @@ test('Juknis RL 3.2 no. 13 preserves transfer totals on JUMLAH row when transfer
   assert.equal(balancedSisa, report.totals.pasienSisa);
 });
 
-test('Sensus Harian uses Gaya B 4 SIRS groups while Rekap Sensus 21 Kolom aggregates into UMUM, ICU, HCU, PICU, PERINATOLOGI, ISOLASI', async () => {
+test('Sensus Harian uses Gaya B 4 SIRS groups while Rekap Sensus 21 Kolom aggregates into UMUM, ICU, PERINATOLOGI, ISOLASI', async () => {
   const { CENSUS_WARD_GROUPS, getCensusSheetLabel } = await import('./rm-types');
   assert.deepEqual(
     CENSUS_WARD_GROUPS.map((g) => g.nama),
-    ['Umum', 'Intensif', 'Perinatologi', 'Isolasi']
+    ['Umum', 'ICU', 'Perinatologi', 'Isolasi']
   );
   const umumGroup = CENSUS_WARD_GROUPS.find((g) => g.id === 'group-umum');
   assert.ok(umumGroup);
@@ -792,8 +792,6 @@ test('Sensus Harian uses Gaya B 4 SIRS groups while Rekap Sensus 21 Kolom aggreg
   assert.equal(getCensusSheetLabel('ranap-usman-isolasi'), 'Isolasi');
   assert.equal(getCensusSheetLabel('ranap-khadijah-bayi'), 'Perinatologi');
   assert.equal(getCensusSheetLabel('ranap-icu'), 'ICU');
-  assert.equal(getCensusSheetLabel('ranap-hcu'), 'HCU');
-  assert.equal(getCensusSheetLabel('ranap-picu'), 'PICU');
 
   assert.equal(
     INITIAL_MEDIKA_STATE.wards.some((w) => w.id === 'ranap-usman-isolasi' && w.nama === 'Ranap Usman Isolasi'),
@@ -833,7 +831,7 @@ test('Sensus Harian uses Gaya B 4 SIRS groups while Rekap Sensus 21 Kolom aggreg
   assert.ok(umumRow.hariPerawatan > 0);
   assert.ok(isolasiRow.nonKelas > 0);
 
-  // Official RSUD_WARDS_MASTER TT allocation: UMUM=40, ICU=4, HCU=1, PICU=1, PERINATOLOGI=1, ISOLASI=6 (total 53 TT)
+  // Official RSUD_WARDS_MASTER TT allocation: UMUM=40, ICU=6 (ICU+HCU+PICU), PERINATOLOGI=1, ISOLASI=6 (total 53 TT)
   const masterReport = aggregateCensusReport([], [], RSUD_WARDS_MASTER, {
     type: 'bulanan',
     year: 2026,
@@ -845,9 +843,7 @@ test('Sensus Harian uses Gaya B 4 SIRS groups while Rekap Sensus 21 Kolom aggreg
     masterReport.rows.map((r) => ({ nama: r.wardName, tt: r.jumlahTT })),
     [
       { nama: 'UMUM', tt: 40 },
-      { nama: 'ICU', tt: 4 },
-      { nama: 'HCU', tt: 1 },
-      { nama: 'PICU', tt: 1 },
+      { nama: 'ICU', tt: 6 },
       { nama: 'PERINATOLOGI', tt: 1 },
       { nama: 'ISOLASI', tt: 6 },
     ]
@@ -903,7 +899,7 @@ test('INITIAL_MEDIKA_STATE starts clean without dummy patient or transaction dat
   assert.equal(INITIAL_MEDIKA_STATE.censusSheets.length, 0);
   assert.equal(INITIAL_MEDIKA_STATE.expeditionRows.length, 0);
   assert.equal(INITIAL_MEDIKA_STATE.activityLog.length, 0);
-  assert.equal(INITIAL_MEDIKA_STATE.wards.length, 9);
+  assert.equal(INITIAL_MEDIKA_STATE.wards.length, 7);
   assert.equal(INITIAL_MEDIKA_STATE.doctors.length, 8);
   assert.equal(INITIAL_MEDIKA_STATE.staff.length, 1);
   assert.equal(INITIAL_MEDIKA_STATE.staff[0].nama, 'Siti Hindun, S.Tr');

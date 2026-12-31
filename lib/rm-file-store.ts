@@ -469,43 +469,128 @@ export function reconcileSimrsJuknisLos(
   };
 }
 
-function ensureIntensiveSplitWards(state: MedikaStoreState): MedikaStoreState {
-  const hasHcu = state.wards.some((w) => w.id === 'ranap-hcu');
-  const hasPicu = state.wards.some((w) => w.id === 'ranap-picu');
-  if (hasHcu && hasPicu) return state;
+const INTENSIVE_SHEET_IDS = new Set(['ranap-icu', 'ranap-hcu', 'ranap-picu']);
 
-  const icuIdx = state.wards.findIndex((w) => w.id === 'ranap-icu');
-  if (icuIdx < 0) return state;
-
-  const nextWards: WardMaster[] = [];
-  for (const w of state.wards) {
-    if (w.id === 'ranap-icu') {
-      nextWards.push({
-        ...w,
-        kelas: 'ICU · Non Kelas',
-        jumlahTT: w.jumlahTT === 6 ? 4 : w.jumlahTT,
-      });
-      if (!hasHcu) {
-        nextWards.push({
-          id: 'ranap-hcu',
-          nama: 'HCU',
-          kelas: 'HCU · Non Kelas',
-          jumlahTT: 1,
-        });
-      }
-      if (!hasPicu) {
-        nextWards.push({
-          id: 'ranap-picu',
-          nama: 'PICU',
-          kelas: 'PICU · Non Kelas',
-          jumlahTT: 1,
-        });
-      }
-    } else {
-      nextWards.push(w);
-    }
+function consolidateIntensiveWardsIntoIcu(state: MedikaStoreState): MedikaStoreState {
+  const hasSplitWards = state.wards.some(
+    (w) => w.id === 'ranap-hcu' || w.id === 'ranap-picu'
+  );
+  const hasSplitSheets = state.censusSheets.some(
+    (s) => s.ruangId === 'ranap-hcu' || s.ruangId === 'ranap-picu'
+  );
+  const hasSplitCensus = state.census.some(
+    (c) => c.ruangId === 'ranap-hcu' || c.ruangId === 'ranap-picu'
+  );
+  if (!hasSplitWards && !hasSplitSheets && !hasSplitCensus) {
+    return state;
   }
-  return { ...state, wards: nextWards };
+
+  let nextWards = state.wards;
+  let mergedIcuTT = 6;
+  if (hasSplitWards) {
+    let sumTT = 0;
+    let inserted = false;
+    nextWards = [];
+    for (const w of state.wards) {
+      if (INTENSIVE_SHEET_IDS.has(w.id)) {
+        sumTT += Math.max(0, Number(w.jumlahTT) || 0);
+        if (!inserted) {
+          inserted = true;
+          nextWards.push({
+            id: 'ranap-icu',
+            nama: 'ICU',
+            kelas: 'ICU, PICU & HCU · Non Kelas',
+            jumlahTT: 0,
+          });
+        }
+      } else {
+        nextWards.push(w);
+      }
+    }
+    mergedIcuTT = sumTT > 0 ? sumTT : 6;
+    nextWards = nextWards.map((w) =>
+      w.id === 'ranap-icu' ? { ...w, jumlahTT: mergedIcuTT } : w
+    );
+  }
+
+  let nextSheets = state.censusSheets;
+  if (hasSplitSheets) {
+    const nonIntensive: DailyCensusSheet[] = [];
+    const byDate = new Map<string, DailyCensusSheet[]>();
+    for (const s of state.censusSheets) {
+      if (INTENSIVE_SHEET_IDS.has(s.ruangId)) {
+        const list = byDate.get(s.tanggal) ?? [];
+        list.push(s);
+        byDate.set(s.tanggal, list);
+      } else {
+        nonIntensive.push(s);
+      }
+    }
+    const mergedSheets: DailyCensusSheet[] = [];
+    for (const [tanggal, list] of byDate.entries()) {
+      const latestSync = list
+        .map((s) => s.simrsSyncedAt)
+        .filter((v): v is string => Boolean(v))
+        .sort()
+        .at(-1);
+      mergedSheets.push({
+        id: `sheet-ranap-icu-${tanggal}`,
+        tanggal,
+        ruangId: 'ranap-icu',
+        pasienSebelumnyaL: list.reduce((a, s) => a + (Number(s.pasienSebelumnyaL) || 0), 0),
+        pasienSebelumnyaP: list.reduce((a, s) => a + (Number(s.pasienSebelumnyaP) || 0), 0),
+        tempatTidurTersedia: mergedIcuTT,
+        ...(latestSync ? { simrsSyncedAt: latestSync } : {}),
+        masuk: dedupeMergedCensusRows(list.flatMap((s) => s.masuk)),
+        keluar: dedupeMergedCensusRows(list.flatMap((s) => s.keluar)),
+        pindahan: dedupeMergedCensusRows(list.flatMap((s) => s.pindahan)),
+        dipindahkan: dedupeMergedCensusRows(list.flatMap((s) => s.dipindahkan)),
+        meninggalKurang48: dedupeMergedCensusRows(list.flatMap((s) => s.meninggalKurang48)),
+        meninggalLebih48: dedupeMergedCensusRows(list.flatMap((s) => s.meninggalLebih48)),
+      });
+    }
+    nextSheets = [...nonIntensive, ...mergedSheets];
+  }
+
+  let nextCensus = state.census;
+  if (hasSplitCensus) {
+    const nonIntensiveC: DailyCensusEntry[] = [];
+    const byDateC = new Map<string, DailyCensusEntry[]>();
+    for (const c of state.census) {
+      if (INTENSIVE_SHEET_IDS.has(c.ruangId)) {
+        const list = byDateC.get(c.tanggal) ?? [];
+        list.push(c);
+        byDateC.set(c.tanggal, list);
+      } else {
+        nonIntensiveC.push(c);
+      }
+    }
+    const mergedC: DailyCensusEntry[] = [];
+    for (const [tanggal, list] of byDateC.entries()) {
+      mergedC.push({
+        id: `census-ranap-icu-${tanggal}`,
+        tanggal,
+        ruangId: 'ranap-icu',
+        pasienAwal: list.reduce((a, c) => a + (Number(c.pasienAwal) || 0), 0),
+        pasienMasuk: list.reduce((a, c) => a + (Number(c.pasienMasuk) || 0), 0),
+        pasienPindahan: list.reduce((a, c) => a + (Number(c.pasienPindahan) || 0), 0),
+        pasienDipindahkan: list.reduce((a, c) => a + (Number(c.pasienDipindahkan) || 0), 0),
+        keluarHidup: list.reduce((a, c) => a + (Number(c.keluarHidup) || 0), 0),
+        meninggalKurang48: list.reduce((a, c) => a + (Number(c.meninggalKurang48) || 0), 0),
+        meninggalLebih48: list.reduce((a, c) => a + (Number(c.meninggalLebih48) || 0), 0),
+        lamaDirawat: list.reduce((a, c) => a + (Number(c.lamaDirawat) || 0), 0),
+        petugasInput: list[0]?.petugasInput ?? 'SIMRS Sync',
+      });
+    }
+    nextCensus = [...nonIntensiveC, ...mergedC];
+  }
+
+  return {
+    ...state,
+    wards: nextWards,
+    censusSheets: nextSheets,
+    census: nextCensus,
+  };
 }
 
 function migrateLegacyMasters(state: MedikaStoreState): MedikaStoreState {
@@ -514,14 +599,14 @@ function migrateLegacyMasters(state: MedikaStoreState): MedikaStoreState {
 
   if (!hasLegacyWards && !hasLegacyDoctors) {
     return reconcileSimrsJuknisLos(
-      ensureIntensiveSplitWards(
+      consolidateIntensiveWardsIntoIcu(
         consolidateAisyahCensusData(ensureUsmanIsolasiWard(state))
       )
     );
   }
 
   return reconcileSimrsJuknisLos(
-    ensureIntensiveSplitWards(
+    consolidateIntensiveWardsIntoIcu(
       consolidateAisyahCensusData(
         ensureUsmanIsolasiWard({
           ...state,

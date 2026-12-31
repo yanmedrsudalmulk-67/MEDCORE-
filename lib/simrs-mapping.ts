@@ -211,25 +211,15 @@ export function mapSimrsBangsalToSheetId(
     return 'ranap-khadijah-bayi';
   }
   if (
-    HCU_CODES.has(kd) ||
-    nm === 'HCU TANPA VENTILATOR' ||
-    /^USMAN\s+6\s*\(HCU\)$/.test(nm)
-  ) {
-    return 'ranap-hcu';
-  }
-  if (
-    PICU_CODES.has(kd) ||
-    nm === 'PICU DENGAN VENTILATOR' ||
-    /\bPICU\b/.test(nm)
-  ) {
-    return 'ranap-picu';
-  }
-  if (
-    ICU_ONLY_CODES.has(kd) ||
+    ICU_CODES.has(kd) ||
     nm === 'ICU' ||
     nm === 'ICU DENGAN VENTILATOR' ||
     nm === 'ICU TANPA VENTILATOR' ||
-    nm === 'KHALID BIN WALID I (ICU)'
+    nm === 'KHALID BIN WALID I (ICU)' ||
+    nm === 'HCU TANPA VENTILATOR' ||
+    nm === 'PICU DENGAN VENTILATOR' ||
+    /\bPICU\b/.test(nm) ||
+    /^USMAN\s+6\s*\(HCU\)$/.test(nm)
   ) {
     return 'ranap-icu';
   }

@@ -222,12 +222,8 @@ export const CENSUS_WARD_GROUPS: CensusWardGroup[] = [
   },
   {
     id: 'group-icu',
-    nama: 'Intensif',
-    sheets: [
-      { id: 'ranap-icu', label: 'ICU', defaultTT: 4 },
-      { id: 'ranap-hcu', label: 'HCU', defaultTT: 1 },
-      { id: 'ranap-picu', label: 'PICU', defaultTT: 1 },
-    ],
+    nama: 'ICU',
+    sheets: [{ id: 'ranap-icu', label: 'ICU', defaultTT: 6 }],
   },
   {
     id: 'group-perinatologi',
@@ -517,20 +513,8 @@ export const CENSUS_REPORT_SIRS_GROUPS: ReadonlyArray<{
   {
     id: 'sirs-icu',
     nama: 'ICU',
-    kelas: 'ICU · Non Kelas',
-    wardIds: ['ranap-icu'],
-  },
-  {
-    id: 'sirs-hcu',
-    nama: 'HCU',
-    kelas: 'HCU · Non Kelas',
-    wardIds: ['ranap-hcu'],
-  },
-  {
-    id: 'sirs-picu',
-    nama: 'PICU',
-    kelas: 'PICU · Non Kelas',
-    wardIds: ['ranap-picu'],
+    kelas: 'ICU, HCU & PICU · Non Kelas',
+    wardIds: ['ranap-icu', 'ranap-hcu', 'ranap-picu'],
   },
   {
     id: 'sirs-perinatologi',
