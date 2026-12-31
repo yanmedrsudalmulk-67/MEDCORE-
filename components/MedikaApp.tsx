@@ -1395,7 +1395,7 @@ export default function MedikaApp() {
         'CARA PULANG',
       ];
       const rows: (string | number)[][] = [
-        ['SENSUS HARIAN RAWAT INAP DARI PUKUL 00.01 S/D 00.00', sheet.tanggal, wardName, '', '', '', '', '', '', ''],
+        ['SENSUS HARIAN RAWAT INAP DARI PUKUL 00.01 S/D 23.59', sheet.tanggal, wardName, '', '', '', '', '', '', ''],
         ...sheet.masuk.map((p) => [
           'PASIEN MASUK 24 JAM TERAKHIR',
           p.noRM,

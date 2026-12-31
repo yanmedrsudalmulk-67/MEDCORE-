@@ -968,7 +968,7 @@ export default function CensusView({
                 </p>
               </div>
               <p className="mt-0.5 text-[11px] font-bold tracking-wide text-black uppercase">
-                DARI PUKUL 00.01 S/D 00.00 ·{' '}
+                DARI PUKUL 00.01 S/D 23.59 ·{' '}
                 <span className="font-semibold">
                   {activeSheetMeta.label.toUpperCase()} (
                   {formatIndonesianDate(selectedDate).toUpperCase()})
