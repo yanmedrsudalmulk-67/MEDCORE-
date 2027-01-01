@@ -180,6 +180,7 @@ const VISIT_REPORT_TEMPLATE: Array<{
   { id: 'vj-13', no: 13, label: 'MCU VAKSIN', group: 'rajal' },
   { id: 'vj-14', no: 14, label: 'MOW/MOP', group: 'rajal' },
   { id: 'vj-15', no: 15, label: 'IGD', group: 'rajal' },
+  { id: 'vj-16', no: 16, label: 'ITERASI OBAT', group: 'rajal' },
   { id: 'vi-1', no: 1, label: 'RAWAT INAP (TANGGAL MASUK)', group: 'ranap' },
   { id: 'vi-2', no: 2, label: 'RAWAT INAP (TANGGAL KELUAR)', group: 'ranap' },
 ];

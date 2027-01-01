@@ -284,6 +284,8 @@ test('outpatient poli, visit report row/column, and city origin helpers map RSUD
 
   assert.equal(mapSimrsPoliToVisitReportRowId('U0016', ''), 'vj-1');
   assert.equal(mapSimrsPoliToVisitReportRowId('IGDK', ''), 'vj-15');
+  assert.equal(mapSimrsPoliToVisitReportRowId('U0028', ''), 'vj-16');
+  assert.equal(mapSimrsPoliToVisitReportRowId('', 'Iterasi Obat'), 'vj-16');
   assert.equal(mapSimrsPoliToVisitReportRowId('U0029', ''), 'vj-13');
   assert.equal(mapSimrsPoliToVisitReportRowId('', 'Radiologi'), 'vj-12');
 

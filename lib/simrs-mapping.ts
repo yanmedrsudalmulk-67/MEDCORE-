@@ -671,6 +671,7 @@ const POLI_CODE_TO_VISIT_ROW: Record<string, string> = {
   U0029: 'vj-13', // MCU VAKSIN
   U0027: 'vj-14', // MOW/MOP
   IGDK: 'vj-15', // IGD
+  U0028: 'vj-16', // ITERASI OBAT
 };
 
 export function mapSimrsPoliToVisitReportRowId(
@@ -695,6 +696,7 @@ export function mapSimrsPoliToVisitReportRowId(
   if (upper.includes('RADIOLOGI')) return 'vj-12';
   if (upper.includes('MOW')) return 'vj-14';
   if (upper.includes('IGD') || upper.includes('UGD')) return 'vj-15';
+  if (upper.includes('ITERASI')) return 'vj-16';
   return null;
 }
 

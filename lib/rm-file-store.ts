@@ -629,6 +629,29 @@ function migrateLegacyMasters(state: MedikaStoreState): MedikaStoreState {
   );
 }
 
+function ensureVisitReportTemplateRows(
+  visitReports: MedikaStoreState['visitReports']
+): MedikaStoreState['visitReports'] {
+  if (visitReports.kunjunganRows.some((r) => r.id === 'vj-16')) {
+    return visitReports;
+  }
+  const tplRow = INITIAL_MEDIKA_STATE.visitReports.kunjunganRows.find(
+    (r) => r.id === 'vj-16'
+  );
+  if (!tplRow) return visitReports;
+  const rows = [...visitReports.kunjunganRows];
+  const insertAt = rows.findIndex((r) => r.group === 'ranap');
+  if (insertAt >= 0) {
+    rows.splice(insertAt, 0, { ...tplRow });
+  } else {
+    rows.push({ ...tplRow });
+  }
+  return {
+    ...visitReports,
+    kunjunganRows: rows,
+  };
+}
+
 /**
  * Validates and normalizes any candidate payload into a complete MedikaStoreState.
  * Returns null if required top-level arrays are missing.
@@ -668,7 +691,7 @@ export function normalizeStoreState(raw: unknown): MedikaStoreState | null {
       typeof obj.visitReports === 'object' &&
       Array.isArray(obj.visitReports.kunjunganRows) &&
       Array.isArray(obj.visitReports.kotaLuarKotaRows)
-        ? obj.visitReports
+        ? ensureVisitReportTemplateRows(obj.visitReports)
         : INITIAL_MEDIKA_STATE.visitReports,
     ...(Array.isArray(obj.manualVisitReportRowKeys) &&
     obj.manualVisitReportRowKeys.some(
